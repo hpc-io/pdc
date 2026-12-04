@@ -1,5 +1,7 @@
 # PDC first-epoch read benchmark
 
+[DLIO five-epoch results](DLIO_PERFORMANCE.md) covers the separate Python workload with pdc-ctypes.
+
 [Performance results](PERFORMANCE.md) covers batch-16 PDC with batched reads on
 server workers and the measured core allocations. The workload is a synthetic
 C reader over 100 MiB records with deterministic data and shuffle order. It
