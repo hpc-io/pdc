@@ -30,6 +30,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -55,6 +56,7 @@
 #include "pdc_client_server_common.h"
 #include "pdc_server_data.h"
 #include "pdc_server_metadata.h"
+#include "pdc_server_region_cache.h"
 #include "pdc_server.h"
 #include "pdc_hist_pkg.h"
 #include "pdc_timing.h"
@@ -98,6 +100,14 @@ safe_data_path(const char *path, const char *fallback)
 }
 
 static int
+format_storage_path(char *storage_location, pdcid_t obj_id)
+{
+    const char *data_path = safe_data_path(getenv("PDC_DATA_LOC"), safe_data_path(getenv("SCRATCH"), "."));
+    return snprintf(storage_location, ADDR_MAX, "%s/pdc_data/%" PRIu64 "/server%d/s%04d.bin", data_path,
+                    obj_id, pdc_server_rank_g, pdc_server_rank_g);
+}
+
+static int
 fill_storage_path(char *storage_location, pdcid_t obj_id)
 {
     FUNC_ENTER(NULL);
@@ -105,14 +115,7 @@ fill_storage_path(char *storage_location, pdcid_t obj_id)
 #ifdef ENABLE_LUSTRE
     int stripe_count, stripe_size;
 #endif
-    // Generate a location for data storage for data server to write
-    char *data_path                = NULL;
-    char *user_specified_data_path = getenv("PDC_DATA_LOC");
-
-    data_path = (char *)safe_data_path(user_specified_data_path, safe_data_path(getenv("SCRATCH"), "."));
-    // Data path prefix will be $SCRATCH/pdc_data/$obj_id/
-    snprintf(storage_location, ADDR_MAX, "%s/pdc_data/%" PRIu64 "/server%d/s%04d.bin", data_path, obj_id,
-             pdc_server_rank_g, pdc_server_rank_g);
+    format_storage_path(storage_location, obj_id);
     PDC_mkdir(storage_location);
 
 #ifdef ENABLE_LUSTRE
@@ -4394,6 +4397,75 @@ PDC_Server_data_write_out(uint64_t obj_id, struct pdc_region_info *region_info, 
 done:
     FUNC_LEAVE(ret_value);
 } // End PDC_Server_data_write_out
+
+#if defined(PDC_SERVER_CACHE) && !defined(ENABLE_ZFP)
+int
+PDC_Server_immutable_batch_reads_enabled(void)
+{
+    const char *enabled = getenv("PDC_EXPERIMENTAL_IMMUTABLE_BATCH_READS");
+    return is_restart_g && enabled != NULL && strcmp(enabled, "1") == 0;
+}
+
+perr_t
+PDC_Server_read_immutable_region(uint64_t obj_id, const struct pdc_region_info *region, void *buf,
+                                 size_t unit)
+{
+    // The caller supplies a restarted dataset with no writers. Copy the extents
+    // under the cache lock and use a private, read-only descriptor for the I/O.
+    uint64_t offset = 0, bytes = 0;
+    pthread_mutex_lock(&pdc_obj_cache_list_mutex);
+    data_server_region_t *object = PDC_Server_get_obj_region(obj_id);
+    const region_list_t * stored = object == NULL ? NULL : object->region_storage_head;
+    if (stored != NULL && stored->next == NULL && stored->ndim == region->ndim) {
+        size_t request_bytes = unit;
+        for (size_t axis = 0; axis < region->ndim; ++axis) {
+            if (stored->start[axis] != region->offset[axis] || stored->count[axis] != region->size[axis] ||
+                region->size[axis] == 0 || request_bytes > SIZE_MAX / region->size[axis]) {
+                request_bytes = 0;
+                break;
+            }
+            request_bytes *= region->size[axis];
+        }
+        if (stored->data_size == request_bytes && stored->offset <= INT64_MAX &&
+            request_bytes <= INT64_MAX - stored->offset) {
+            offset = stored->offset;
+            bytes  = request_bytes;
+        }
+    }
+    pthread_mutex_unlock(&pdc_obj_cache_list_mutex);
+
+    char path[ADDR_MAX];
+    int  path_length = format_storage_path(path, obj_id);
+    if (bytes == 0 || path_length < 0 || path_length >= ADDR_MAX) {
+        LOG_ERROR("Immutable batch read requires an exact stored region for object %" PRIu64 "\n", obj_id);
+        return FAIL;
+    }
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        LOG_ERROR("Immutable batch read could not open %s: %s\n", path, strerror(errno));
+        return FAIL;
+    }
+    const size_t max_read = (size_t)1 << 30;
+    size_t       done     = 0;
+    while (done < bytes) {
+        size_t  remaining = bytes - done;
+        ssize_t got       = pread(fd, (char *)buf + done, remaining < max_read ? remaining : max_read,
+                            (off_t)(offset + done));
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0) {
+            LOG_ERROR("Immutable batch read failed at byte %" PRIu64 " in %s: %s\n", offset + done, path,
+                      got == 0 ? "unexpected end of file" : strerror(errno));
+            close(fd);
+            return FAIL;
+        }
+        done += (size_t)got;
+    }
+    close(fd);
+    return SUCCEED;
+}
+#endif
 
 perr_t
 PDC_Server_data_read_from(uint64_t obj_id, struct pdc_region_info *region_info, void *buf, size_t unit)

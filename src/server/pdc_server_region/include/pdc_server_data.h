@@ -495,6 +495,12 @@ perr_t PDC_Server_data_write_out(uint64_t obj_id, struct pdc_region_info *region
 perr_t PDC_Server_data_read_from(uint64_t obj_id, struct pdc_region_info *region_info, void *buf,
                                  size_t unit);
 
+#if defined(IS_PDC_SERVER) && defined(PDC_SERVER_CACHE) && !defined(ENABLE_ZFP)
+int    PDC_Server_immutable_batch_reads_enabled(void);
+perr_t PDC_Server_read_immutable_region(uint64_t obj_id, const struct pdc_region_info *region, void *buf,
+                                        size_t unit);
+#endif
+
 /**
  * Read data from desired storage
  *

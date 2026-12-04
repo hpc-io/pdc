@@ -174,15 +174,29 @@ transfer_request_all_read(struct transfer_request_all_local_bulk_args *request)
     }
 #endif
 
+    ret = HG_SUCCESS;
+#if defined(IS_PDC_SERVER) && defined(PDC_SERVER_CACHE) && !defined(ENABLE_ZFP)
+    int immutable_reads = PDC_Server_immutable_batch_reads_enabled();
+#endif
     for (int i = 0; i < request_data.n_objs; ++i) {
         struct pdc_region_info remote_region = {.ndim   = request_data.remote_ndim[i],
                                                 .offset = request_data.remote_offset[i],
                                                 .size   = request_data.remote_length[i]};
 
 #ifdef PDC_SERVER_CACHE
-        PDC_transfer_request_data_read_from(request_data.obj_id[i], request_data.obj_ndim[i],
-                                            request_data.obj_dims[i], &remote_region, ptr,
-                                            request_data.unit[i]);
+#if defined(IS_PDC_SERVER) && !defined(ENABLE_ZFP)
+        if (immutable_reads) {
+            if (PDC_Server_read_immutable_region(request_data.obj_id[i], &remote_region, ptr,
+                                                 request_data.unit[i]) != SUCCEED) {
+                ret = HG_OTHER_ERROR;
+                break;
+            }
+        }
+        else
+#endif
+            PDC_transfer_request_data_read_from(request_data.obj_id[i], request_data.obj_ndim[i],
+                                                request_data.obj_dims[i], &remote_region, ptr,
+                                                request_data.unit[i]);
 #else
         PDC_Server_transfer_request_io(request_data.obj_id[i], request_data.obj_ndim[i],
                                        request_data.obj_dims[i], &remote_region, ptr, request_data.unit[i],
@@ -200,6 +214,13 @@ transfer_request_all_read(struct transfer_request_all_local_bulk_args *request)
 #endif
 #endif
     clean_write_bulk_data(&request_data);
+    if (ret != HG_SUCCESS) {
+        transfer_request_all_read_finish(request, ret);
+        PDC_free(response->data_buf);
+        transfer_request_all_read_cleanup(request);
+        PDC_free(response);
+        FUNC_LEAVE(ret);
+    }
 
 #ifdef PDC_TIMING
     double end = MPI_Wtime();
@@ -676,6 +697,17 @@ HG_TEST_RPC_CB(transfer_request_all, handle)
 
     HG_Get_input(handle, &in);
 
+#if defined(IS_PDC_SERVER) && defined(PDC_SERVER_CACHE) && !defined(ENABLE_ZFP)
+    if (in.access_type == PDC_WRITE && PDC_Server_immutable_batch_reads_enabled()) {
+        out.ret         = 0;
+        out.metadata_id = 0;
+        HG_Free_input(handle, &in);
+        ret_value = HG_Respond(handle, NULL, NULL, &out);
+        HG_Destroy(handle);
+        FUNC_LEAVE(ret_value);
+    }
+#endif
+
     gettimeofday(&last_cache_activity_timeval_g, NULL);
 
     info            = HG_Get_info(handle);
@@ -919,6 +951,20 @@ HG_TEST_RPC_CB(transfer_request, handle)
     pthread_mutex_lock(&transfer_request_status_mutex);
     PDC_commit_request(out.metadata_id);
     pthread_mutex_unlock(&transfer_request_status_mutex);
+
+#if defined(IS_PDC_SERVER) && defined(PDC_SERVER_CACHE) && !defined(ENABLE_ZFP)
+    if (in.access_type == PDC_WRITE && PDC_Server_immutable_batch_reads_enabled()) {
+        // The single-transfer client releases its bulk handle after terminal wait.
+        pthread_mutex_lock(&transfer_request_status_mutex);
+        PDC_finish_request(out.metadata_id, PDC_TRANSFER_STATUS_FAILED);
+        pthread_mutex_unlock(&transfer_request_status_mutex);
+        out.ret = 1;
+        HG_Free_input(handle, &in);
+        ret_value = HG_Respond(handle, NULL, NULL, &out);
+        HG_Destroy(handle);
+        FUNC_LEAVE(ret_value);
+    }
+#endif
 
     local_bulk_args = (struct transfer_request_local_bulk_args *)PDC_malloc(
         sizeof(struct transfer_request_local_bulk_args));
