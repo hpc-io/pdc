@@ -54,6 +54,7 @@ struct _pdc_server_info {
 };
 
 struct _pdc_client_lookup_args {
+    hg_addr_t   resolved_addr;
     const char *obj_name;
     uint64_t    obj_id;
     uint32_t    server_id;

@@ -836,18 +836,17 @@ client_test_connect_rpc_cb(const struct hg_cb_info *callback_info)
 
     client_test_connect_out_t output;
     ret_value = HG_Get_output(handle, &output);
-    if (ret_value != HG_SUCCESS) {
+    if (ret_value == HG_SUCCESS) {
+        client_lookup_args->ret = output.ret;
+        HG_Free_output(handle, &output);
+    }
+    else {
         client_lookup_args->ret = -1;
-        PGOTO_ERROR(ret_value, "Error with HG_Get_output");
+        LOG_ERROR("Error with HG_Get_output: %s\n", HG_Error_to_string(ret_value));
     }
 
-    client_lookup_args->ret = output.ret;
-
-done:
+    HG_Destroy(handle);
     hg_atomic_set32(&atomic_work_todo_g, 0);
-    HG_Free_output(handle, &output);
-    HG_Destroy(callback_info->info.forward.handle);
-
     FUNC_LEAVE(ret_value);
 }
 
@@ -857,32 +856,34 @@ client_test_connect_lookup_cb(const struct hg_cb_info *callback_info)
 {
     FUNC_ENTER(NULL);
 
-    hg_return_t                     ret_value = HG_SUCCESS;
-    uint32_t                        server_id;
-    struct _pdc_client_lookup_args *client_lookup_args;
+    hg_return_t                     ret_value = callback_info->ret;
+    struct _pdc_client_lookup_args *lookup    = callback_info->arg;
     client_test_connect_in_t        in;
-    hg_handle_t                     client_test_handle;
+    hg_handle_t                     handle;
 
-    client_lookup_args = (struct _pdc_client_lookup_args *)callback_info->arg;
-    server_id          = client_lookup_args->server_id;
+    if (ret_value != HG_SUCCESS)
+        PGOTO_ERROR(ret_value, "Server address lookup failed: %s", HG_Error_to_string(ret_value));
 
-    pdc_server_info_g[server_id].addr       = callback_info->info.lookup.addr;
-    pdc_server_info_g[server_id].addr_valid = 1;
+    lookup->resolved_addr = callback_info->info.lookup.addr;
+    ret_value = HG_Create(send_context_g, lookup->resolved_addr, client_test_connect_register_id_g, &handle);
+    if (ret_value != HG_SUCCESS)
+        PGOTO_ERROR(ret_value, "Could not create server handshake RPC: %s", HG_Error_to_string(ret_value));
 
-    HG_Create(send_context_g, pdc_server_info_g[server_id].addr, client_test_connect_register_id_g,
-              &client_test_handle);
-
-    // Fill input structure
     in.client_id   = pdc_client_mpi_rank_g;
     in.nclient     = pdc_client_mpi_size_g;
-    in.client_addr = client_lookup_args->client_addr;
-    in.is_init     = client_lookup_args->is_init;
+    in.client_addr = lookup->client_addr;
+    in.is_init     = lookup->is_init;
 
-    ret_value = HG_Forward(client_test_handle, client_test_connect_rpc_cb, client_lookup_args, &in);
-    if (ret_value != HG_SUCCESS)
-        PGOTO_ERROR(ret_value, "Could not start HG_Forward");
+    ret_value = HG_Forward(handle, client_test_connect_rpc_cb, lookup, &in);
+    if (ret_value == HG_SUCCESS)
+        FUNC_LEAVE(ret_value);
+
+    HG_Destroy(handle);
+    LOG_ERROR("Could not start server handshake RPC: %s\n", HG_Error_to_string(ret_value));
 
 done:
+    lookup->ret = -1;
+    hg_atomic_set32(&atomic_work_todo_g, 0);
     FUNC_LEAVE(ret_value);
 }
 
@@ -893,7 +894,7 @@ PDC_Client_lookup_server(int server_id, int is_init)
 
     perr_t                         ret_value = SUCCEED;
     hg_return_t                    hg_ret;
-    struct _pdc_client_lookup_args lookup_args;
+    struct _pdc_client_lookup_args lookup_args = {.resolved_addr = HG_ADDR_NULL, .ret = -1};
     char                           self_addr[ADDR_MAX];
     char *                         target_addr_string;
 
@@ -913,14 +914,26 @@ PDC_Client_lookup_server(int server_id, int is_init)
     if (is_client_debug_g == 1)
         LOG_DEBUG("Testing connection to server %d [%s]\n", lookup_args.server_id, target_addr_string);
 
+    // If a transfer progress thread is already running, it can complete both
+    // the lookup and handshake callbacks before HG_Addr_lookup returns.
+    hg_atomic_set32(&atomic_work_todo_g, 1);
     hg_ret = HG_Addr_lookup(send_context_g, client_test_connect_lookup_cb, &lookup_args, target_addr_string,
                             HG_OP_ID_IGNORE);
-    if (hg_ret != HG_SUCCESS)
-        PGOTO_ERROR(FAIL, "Connection to server failed");
+    if (hg_ret != HG_SUCCESS) {
+        hg_atomic_set32(&atomic_work_todo_g, 0);
+        PGOTO_ERROR(FAIL, "Connection to server failed: %s", HG_Error_to_string(hg_ret));
+    }
 
-    // Wait for response from server
-    hg_atomic_set32(&atomic_work_todo_g, 1);
     PDC_Client_check_response(&send_context_g);
+    if (lookup_args.ret < 0) {
+        if (lookup_args.resolved_addr != HG_ADDR_NULL)
+            HG_Addr_free(send_class_g, lookup_args.resolved_addr);
+        PGOTO_ERROR(FAIL, "Error establishing a connection to server %d", server_id);
+    }
+    if (pdc_server_info_g[server_id].addr_valid == 1)
+        HG_Addr_free(send_class_g, pdc_server_info_g[server_id].addr);
+    pdc_server_info_g[server_id].addr       = lookup_args.resolved_addr;
+    pdc_server_info_g[server_id].addr_valid = 1;
 
     if (is_client_debug_g == 1)
         LOG_DEBUG("Connected to server %5d\n", lookup_args.server_id);
