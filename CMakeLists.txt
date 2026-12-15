@@ -554,7 +554,7 @@ if(NOT PDC_EXTERNALLY_CONFIGURED AND BUILD_TESTING)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/tests)
 endif()
 
-option(BUILD_TOOLS "Build Tools." OFF)
+option(BUILD_TOOLS "Build Tools." ON)
 if(BUILD_TOOLS)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/tools)
 endif()
