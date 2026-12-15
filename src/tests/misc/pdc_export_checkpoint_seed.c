@@ -10,7 +10,7 @@
 #include "pdc.h"
 #include "test_helper.h"
 
-#define BUF_LEN 32
+#define BUF_LEN  32
 #define OBJ_NAME "export_ckpt_obj"
 
 int
@@ -43,7 +43,8 @@ main(int argc, char **argv)
             "cont prop create failed");
 
     sprintf(cont_name, "export_ckpt_cont_%d", rank);
-    TASSERT((cont = PDCcont_create(cont_name, cont_prop)) != 0, "cont create succeeded", "cont create failed");
+    TASSERT((cont = PDCcont_create(cont_name, cont_prop)) != 0, "cont create succeeded",
+            "cont create failed");
 
     TASSERT((obj_prop = PDCprop_create(PDC_OBJ_CREATE, pdc)) != 0, "obj prop create succeeded",
             "obj prop create failed");
@@ -51,7 +52,8 @@ main(int argc, char **argv)
     dims[0] = BUF_LEN;
     TASSERT(PDCprop_set_obj_dims(obj_prop, 1, dims) >= 0, "set dims succeeded", "set dims failed");
 
-    TASSERT((obj = PDCobj_create(cont, OBJ_NAME, obj_prop)) != 0, "obj create succeeded", "obj create failed");
+    TASSERT((obj = PDCobj_create(cont, OBJ_NAME, obj_prop)) != 0, "obj create succeeded",
+            "obj create failed");
 
     offset[0]        = 0;
     offset_length[0] = BUF_LEN;

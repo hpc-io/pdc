@@ -327,8 +327,7 @@ load_transfer_query(BULKI *transfer_query_bulki, MetadataNode *metadata_head)
                 }
                 region_pkg->reg_size = region_pkg->reg_offset + ndim;
 
-                server_id_ent =
-                    BULKI_get(region_bulki, BULKI_singleton_ENTITY("data_server_id", PDC_STRING));
+                server_id_ent = BULKI_get(region_bulki, BULKI_singleton_ENTITY("data_server_id", PDC_STRING));
                 if (server_id_ent == NULL || server_id_ent->data == NULL) {
                     free(region_pkg->reg_offset);
                     free(region_pkg);
@@ -592,7 +591,8 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
                                 BULKI_free(checkpoint_bulki, 1);
                                 return FAIL;
                             }
-                            region_ent = BULKI_get(region_entry, BULKI_singleton_ENTITY("region", PDC_STRING));
+                            region_ent =
+                                BULKI_get(region_entry, BULKI_singleton_ENTITY("region", PDC_STRING));
                             if (region_ent == NULL || region_ent->data == NULL) {
                                 free(region_list);
                                 free(metadata);
@@ -635,11 +635,13 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
 
                                     dtype_ent =
                                         BULKI_get(histogram, BULKI_singleton_ENTITY("dtype", PDC_STRING));
-                                    nbin_ent = BULKI_get(histogram, BULKI_singleton_ENTITY("nbin", PDC_STRING));
+                                    nbin_ent =
+                                        BULKI_get(histogram, BULKI_singleton_ENTITY("nbin", PDC_STRING));
                                     range_ent =
                                         BULKI_get(histogram, BULKI_singleton_ENTITY("range", PDC_STRING));
                                     bin_ent = BULKI_get(histogram, BULKI_singleton_ENTITY("bin", PDC_STRING));
-                                    incr_ent = BULKI_get(histogram, BULKI_singleton_ENTITY("incr", PDC_STRING));
+                                    incr_ent =
+                                        BULKI_get(histogram, BULKI_singleton_ENTITY("incr", PDC_STRING));
                                     if (dtype_ent == NULL || nbin_ent == NULL || range_ent == NULL ||
                                         bin_ent == NULL || incr_ent == NULL) {
                                         free(region_list->region_hist);
@@ -713,7 +715,7 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
             ds_regions_array = BULKI_get(dataserver_obj, BULKI_singleton_ENTITY("regions", PDC_STRING));
             if (wanted != NULL && ds_regions_array != NULL && ds_regions_array->pdc_type == PDC_BULKI) {
                 BULKI_Entity_Iterator *ds_region_iter = Bent_iterator_init(ds_regions_array, NULL, PDC_BULKI);
-                RegionNode *           cur_region    = wanted->region_list_head;
+                RegionNode *           cur_region     = wanted->region_list_head;
                 while (cur_region != NULL && cur_region->next != NULL)
                     cur_region = cur_region->next;
 

@@ -44,13 +44,13 @@ is_cont_hdf5(const char *name)
 static int
 verify_file(const char *fname)
 {
-    hid_t   file_id, dset_id;
-    char    cont_id_str[64];
-    char    dset_path[128];
-    size_t  len;
-    int     data[BUF_LEN];
-    int     i;
-    herr_t  status;
+    hid_t  file_id, dset_id;
+    char   cont_id_str[64];
+    char   dset_path[128];
+    size_t len;
+    int    data[BUF_LEN];
+    int    i;
+    herr_t status;
 
     len = strlen(fname) - 5;
     if (len >= sizeof(cont_id_str))

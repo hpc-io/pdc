@@ -95,7 +95,7 @@ main(int argc, char *argv[])
 static void
 pdc_export_checkpoint(FileNameNode *file_name_node, int argc, char *argv[])
 {
-    int                            arg_index = 2;
+    int                            arg_index     = 2;
     MetadataNode *                 metadata_head = NULL;
     pdc_offline_checkpoint_stats_t stats;
     FileNameNode *                 cur_file_node = file_name_node;
