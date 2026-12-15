@@ -11,7 +11,7 @@ on:
 
 jobs:
   PDC:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -30,4 +30,4 @@ jobs:
         working-directory: build
         env:
           PDC_CONFIG: ${{ github.workspace }}/.github/ci-config/pdc-ci.yaml
-        run: ctest -L serial --output-on-failure
+        run: ctest -L serial --output-on-failure --no-tests=error
