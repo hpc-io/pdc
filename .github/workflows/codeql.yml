@@ -76,10 +76,10 @@ jobs:
 
     - name: Build PDC Dependencies
       run: |
-        # libfabric
-        wget https://github.com/ofiwg/libfabric/archive/refs/tags/v1.12.1.tar.gz
-        tar xf v1.12.1.tar.gz
-        cd libfabric-1.12.1
+        # libfabric (1.18.0 is the documented PDC minimum)
+        wget https://github.com/ofiwg/libfabric/archive/refs/tags/v1.18.0.tar.gz
+        tar xf v1.18.0.tar.gz
+        cd libfabric-1.18.0
         ./autogen.sh
         ./configure --disable-usnic --disable-mrail --disable-rstream --disable-perf --disable-efa --disable-psm2 --disable-psm --disable-verbs --disable-shm --disable-static --disable-silent-rules
         make -j2 && sudo make install
@@ -92,6 +92,7 @@ jobs:
         mkdir build && cd build
         cmake ../  -DCMAKE_C_COMPILER=gcc -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=ON -DNA_USE_OFI=ON -DNA_USE_SM=OFF -DMERCURY_USE_CHECKSUMS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         make -j2 && sudo make install
+        ctest --timeout 120 --output-on-failure
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
