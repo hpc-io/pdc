@@ -87,6 +87,7 @@ include_directories(
   ${PDC_INCLUDES_BUILD_TIME}
   ${PROJECT_BINARY_DIR}
   ${PDC_SOURCE_DIR}
+  ${PDC_SOURCE_DIR}/src/server/include
   ${PDC_SOURCE_DIR}/src/client_api/include
   $ENV{HOME}/Sandbox/c-blosc/blosc
   $ENV{HOME}/include
@@ -104,10 +105,25 @@ set(PROGRAMS
   hdf5_access_eqsim
   )
 
+add_library(pdc_offline_checkpoint STATIC pdc_offline_checkpoint.c)
+target_include_directories(pdc_offline_checkpoint PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${PDC_INCLUDES_BUILD_TIME}
+  ${PROJECT_BINARY_DIR}
+  ${PDC_SOURCE_DIR}
+  ${PDC_SOURCE_DIR}/src/server/include
+)
+target_link_libraries(pdc_offline_checkpoint PUBLIC pdc)
+
 foreach(program ${PROGRAMS})
   add_executable(${program} ${program}.c)
   target_link_libraries(${program} pdc ${TOOLS_EXT_LIB})
 endforeach(program)
+
+# Link offline BULKI checkpoint reader into tools that consume metadata checkpoints.
+# Call sites are switched in follow-up commits; compiling/linking first keeps this unit reviewable.
+target_link_libraries(pdc_ls pdc_offline_checkpoint)
+target_link_libraries(pdc_export pdc_offline_checkpoint)
 
 
 add_executable(metadata_json_loader 
