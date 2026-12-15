@@ -875,8 +875,8 @@ tf_restart_params(BULKI *owner, char *expected_name, PDC_VECTOR **params_vector)
         PGOTO_DONE(FAIL);
     /* Parameters are matched to the graph by position, so it must not have changed since */
     if (strcmp(name, expected_name) != 0)
-        PGOTO_ERROR(FAIL, "Graph definition changed since the checkpoint: expected \"%s\", found \"%s\"", name,
-                    expected_name);
+        PGOTO_ERROR(FAIL, "Graph definition changed since the checkpoint: expected \"%s\", found \"%s\"",
+                    name, expected_name);
 
     /* Left NULL when empty, as in a graph that has not been executed yet */
     if (params->count > 0)
@@ -979,8 +979,7 @@ PDCtf_restart_init(BULKI_Entity *transformations)
                         "Failed to reload transformation graph \"%s\" on restart; the JSON graph definition "
                         "file must still exist at its original path",
                         json_filepath);
-        if (functions->count != obj->dg->edge_count ||
-            states->count != obj->dg->vertex_count)
+        if (functions->count != obj->dg->edge_count || states->count != obj->dg->vertex_count)
             PGOTO_ERROR(FAIL, "Transformation graph \"%s\" changed since the checkpoint", json_filepath);
 
         obj->pdc_tf_obj.region_mappings_vector = pdc_vector_create(PDC_MAX(mappings->count, 8), 2.0);

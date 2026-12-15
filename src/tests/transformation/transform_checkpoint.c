@@ -120,8 +120,8 @@ main(int argc, char **argv)
         snprintf(graph, sizeof(graph), "%s%s", TF_GRAPHS_DIR, argv[2]);
         TASSERT((cont_prop = PDCprop_create(PDC_CONT_CREATE, pdc)) != 0, "Call to PDCprop_create succeeded",
                 "Call to PDCprop_create failed");
-        TASSERT((cont = PDCcont_create("transform_cont", cont_prop)) != 0,
-                "Call to PDCcont_create succeeded", "Call to PDCcont_create failed");
+        TASSERT((cont = PDCcont_create("transform_cont", cont_prop)) != 0, "Call to PDCcont_create succeeded",
+                "Call to PDCcont_create failed");
         TASSERT((obj = PDCobj_create(cont, "transform_obj", obj_prop)) != 0,
                 "Call to PDCobj_create succeeded", "Call to PDCobj_create failed");
         TASSERT(PDCprop_close(cont_prop) >= 0, "Call to PDCprop_close succeeded",
@@ -148,8 +148,8 @@ main(int argc, char **argv)
     if (!is_write) {
         // "read" may run more than once, after further restarts
         snprintf(new_name, sizeof(new_name), "after_restart_obj_%d", (int)getpid());
-        TASSERT((new_obj = PDCobj_create(cont, new_name, obj_prop)) != 0,
-                "Call to PDCobj_create succeeded", "Call to PDCobj_create failed");
+        TASSERT((new_obj = PDCobj_create(cont, new_name, obj_prop)) != 0, "Call to PDCobj_create succeeded",
+                "Call to PDCobj_create failed");
         if (PDCobj_get_info(new_obj)->meta_id == PDCobj_get_info(obj)->meta_id)
             TGOTO_ERROR(TFAIL, "New object reuses the ID of a checkpointed object");
         TASSERT(PDCobj_close(new_obj) >= 0, "Call to PDCobj_close succeeded", "Call to PDCobj_close failed");
