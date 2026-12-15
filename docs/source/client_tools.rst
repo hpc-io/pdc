@@ -10,14 +10,23 @@ They are intended to simplify common client-side operations and to provide insig
 into the contents and organization of PDC-managed objects. This section describes 
 how to build the tools and details the primary commands available to users.
 
+Server metadata checkpoints are stored in the **BULKI** format under the PDC temporary
+directory (typically :code:`pdc_tmp`). Per-server files use the layout
+:code:`pdc_tmp/<rank>/metadata_checkpoint.<rank>` (for example
+:code:`pdc_tmp/0/metadata_checkpoint.0`). :ref:`pdc_ls` and :ref:`pdc_export` discover
+checkpoint files in that layout when given a directory.
+
 **5.1** Building PDC Tools
 --------------------------
 
+Build the tools as part of the top-level PDC CMake build. After configuring and building
+the project, the tool binaries (including :code:`pdc_ls`, :code:`pdc_import`, and
+:code:`pdc_export`) are produced in the build output :code:`bin` directory.
+
 .. code-block:: Bash
 
-        $ cd tools
-        $ cmake .
-        $ make
+        $ cmake -S . -B build
+        $ cmake --build build
 
 **5.2** PDC Tool Commands
 -------------------------
@@ -31,7 +40,10 @@ pdc_ls
 
 .. _pdc_ls:
 
-Takes in a directory containing PDC metadata checkpoints or an individual metadata checkpoint file and outputs information on objects saved in the checkpoint(s).
+Takes in a directory containing PDC metadata checkpoints or an individual metadata
+checkpoint file and outputs information on objects saved in the checkpoint(s).
+:code:`pdc_ls` is an **offline** tool: it reads BULKI checkpoint files directly and
+does not require a running PDC server.
 
 Usage: :code:`./pdc_ls <checkpoint> <additional arguments>`:
 
@@ -44,12 +56,19 @@ Arguments:
 - :code:`-li`: List all object IDs as an additional field in the output.
 - :code:`-s`: Display summary statistics (number of objects, containers, regions) as an additional field in the output.
 
+Objects with an in-flight transformation graph attached have an additional
+:code:`transformations` field, with one entry per data server holding transformed regions:
+
+- :code:`graph`: Path of the JSON graph definition. :code:`pdc_ls` does not open this file.
+- :code:`regions`: The transformed regions. :code:`offset`, :code:`size` and :code:`data_type` describe the region as the application sees it, :code:`stored_size` and :code:`stored_data_type` describe the transformed data in storage, and :code:`cur_state`, :code:`client_state` and :code:`store_state` are graph state names.
+- :code:`params`: Parameters the graph's functions and states saved for a region. Only their size is shown, since the contents are private to the transformation.
+
 Examples:
 
 .. code-block:: Bash
 
     $ ./pdc_ls pdc_tmp -n id.*
-    [INFO] File [pdc_tmp/metadata_checkpoint.0] last modified at: Fri Mar 11 14:19:13 2022
+    [INFO] File [pdc_tmp/0/metadata_checkpoint.0] last modified at: Fri Mar 11 14:19:13 2022
 
     {
         "cont_id: 1000000": [
@@ -103,7 +122,7 @@ Examples:
 .. code-block:: Bash
 
     $ ./pdc_ls pdc_tmp -n obj-var-p.* -ln -li
-    [INFO] File [pdc_tmp/metadata_checkpoint.0] last modified at: Fri Mar 11 14:19:13 2022
+    [INFO] File [pdc_tmp/0/metadata_checkpoint.0] last modified at: Fri Mar 11 14:19:13 2022
 
     {
         "cont_id: 1000000": [
@@ -216,7 +235,7 @@ Examples:
     Importer 0: processing [../../test.h5]
     Importer 0: Created container [/]
 
-    ==PDC_SERVER[0]: Checkpoint file [./pdc_tmp/metadata_checkpoint.0]
+    ==PDC_SERVER[0]: Checkpoint file [./pdc_tmp/0/metadata_checkpoint.0]
     Import 8 datasets with 1 ranks took 0.93 seconds.
 
 pdc_export
@@ -224,7 +243,11 @@ pdc_export
 
 .. _pdc_export:
 
-Converts PDC metadata checkpoint to a file of specified format. Currently only HDF5 is supported.
+Converts a PDC metadata checkpoint to a file of the specified format. Currently only
+HDF5 is supported. :code:`pdc_export` reads object metadata from BULKI checkpoint
+files, then uses the PDC client API to transfer object data into HDF5 datasets.
+A **running PDC server** is therefore required (typically restarted from the same
+checkpoint directory before export).
 
 Usage: :code:`./pdc_export <checkpoint> <additional arguments>`:
 
@@ -236,7 +259,7 @@ Examples:
 
 .. code-block:: Bash
 
-    $ srun -N 1 -n 1 -c 2 --mem=25600 --cpu_bind=cores --gres=craynetwork:1 --overlap /path/to/pdc_server &
+    $ srun -N 1 -n 1 -c 2 --mem=25600 --cpu_bind=cores --gres=craynetwork:1 --overlap /path/to/pdc_server restart &
     ==PDC_SERVER[0]: using [./pdc_tmp/] as tmp dir, 1 OSTs, 1 OSTs per data file, 0% to BB
     ==PDC_SERVER[0]: using ofi+tcp
     ==PDC_SERVER[0]: without multi-thread!
@@ -244,13 +267,13 @@ Examples:
     ==PDC_SERVER[0]: Successfully established connection to 0 other PDC servers
     ==PDC_SERVER[0]: Server ready!
 
-    $ srun -N 1 -n 1 -c 2 --mem=25600 --cpu_bind=cores --gres=craynetwork:1 --overlap ./pdc_export pdc_tmp
+    $ srun -N 1 -n 1 -c 2 --mem=25600 --cpu_bind=cores --gres=craynetwork:1 --overlap ./pdc_export pdc_tmp -f hdf5
     ==PDC_CLIENT: PDC_DEBUG set to 0!
     ==PDC_CLIENT[0]: Found 1 PDC Metadata servers, running with 1 PDC clients
     ==PDC_CLIENT: using ofi+tcp
     ==PDC_CLIENT[0]: Client lookup all servers at start time!
     ==PDC_CLIENT[0]: using [./pdc_tmp] as tmp dir, 1 clients per server
-    [INFO] File [pdc_tmp/metadata_checkpoint.0] last modified at: Mon May  9 06:17:18 2022
+    [INFO] File [pdc_tmp/0/metadata_checkpoint.0] last modified at: Mon May  9 06:17:18 2022
 
     POSIX read from file offset 117478480, region start = 0, region size = 8388608
     POSIX read from file offset 130024208, region start = 0, region size = 8388608

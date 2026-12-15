@@ -2,10 +2,15 @@
 
 set -eu -o pipefail
 
-sudo apt-get update
-sudo apt-get install libopenmpi-dev libhdf5-dev uuid-dev cmake libzstd-dev
+# GitHub runners sometimes ship a Microsoft apt source that 403s; we don't need it.
+sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+           /etc/apt/sources.list.d/msprod.list 2>/dev/null || true
+sudo find /etc/apt/sources.list.d -iname '*microsoft*' -delete 2>/dev/null || true
 
-# libfabric
+sudo apt-get update
+sudo apt-get install -y libopenmpi-dev libhdf5-dev uuid-dev cmake libzstd-dev
+
+# libfabric (1.18.0 is the documented PDC minimum; 1.12.1 hung Mercury ofi+tcp on AWS GH runners)
 wget https://github.com/ofiwg/libfabric/archive/refs/tags/v1.18.0.tar.gz
 tar xf v1.18.0.tar.gz
 cd libfabric-1.18.0
@@ -22,8 +27,7 @@ git checkout v2.2.0
 mkdir build && cd build
 cmake ../  -DCMAKE_C_COMPILER=gcc -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=ON -DNA_USE_OFI=ON -DNA_USE_SM=OFF -DMERCURY_USE_CHECKSUMS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 make -j2 && sudo make install
-# Bound each test: with libfabric 1.12.1 the two-process ofi+tcp tests hung on
-# GitHub's AWS-hosted runners, each taking 25 min and timing out the whole job.
+# Bound each test so a hang fails quickly instead of burning the job timeout.
 ctest --timeout 120 --output-on-failure
 cd ../..
 

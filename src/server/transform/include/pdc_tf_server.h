@@ -5,6 +5,7 @@
 #include "pdc_logger.h"
 #include "pdc_timing.h"
 #include "pdc_vector.h"
+#include "bulki.h"
 
 extern PDC_VECTOR *tf_obj_id_to_dg_vector_g;
 
@@ -60,4 +61,42 @@ typedef enum {
 perr_t PDCtf_exec_graph(pdc_dg_t *dg, uint64_t flat_conceptual_offset, char *cur_state, char *desired_state,
                         pdc_tf_region_t input_region, pdc_tf_region_t *output_region, void **input,
                         int is_write, pdc_tf_sched_mode_t sched_mode);
+
+/**
+ * Builds the "transformations" entry of the server metadata checkpoint: an array with one
+ * BULKI per object that has a graph attached on this data server.
+ *
+ *   obj_id              uint64
+ *   json_filepath       string, the graph definition (must still exist at restart)
+ *   region_mappings     array of BULKI
+ *     dg_id             uint64
+ *     cur_state, client_state, store_state          string
+ *     conceptual_ndim, conceptual_type              uint64
+ *     conceptual_offset, conceptual_size            uint64[DIM_MAX]
+ *     actual_ndim, actual_type                      uint64
+ *     actual_size                                   uint64[DIM_MAX]
+ *   functions, states   arrays of BULKI, in graph edge/vertex order
+ *     name              string
+ *     params            array of BULKI
+ *       flat_conceptual_offset, size                uint64
+ *       data            uint8[size], absent when size is 0
+ *
+ * src/tools/pdc_offline_checkpoint.c reads the same layout; keep the two in sync.
+ *
+ * attach_to_all_regions/all_regions_state are not stored on purpose: they are client-side
+ * bookkeeping (PDCtf_attach_to_obj) used to decide whether to piggyback graph info onto a
+ * region-transfer RPC. By the time a graph reaches tf_obj_id_to_dg_vector_g it is always for
+ * a concrete region, so the server never sets them.
+ *
+ * \return The array entity (empty if nothing is attached), NULL on failure
+ */
+BULKI_Entity *PDCtf_checkpoint(void);
+
+/**
+ * Rebuilds tf_obj_id_to_dg_vector_g from what PDCtf_checkpoint wrote. Each graph is re-read
+ * from its json_filepath, so PDCtf_init_builtin_funcs() must have been called.
+ *
+ * \return Non-negative on success/Negative on failure
+ */
+perr_t PDCtf_restart_init(BULKI_Entity *transformations);
 #endif

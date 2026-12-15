@@ -707,4 +707,309 @@ done:
     FUNC_LEAVE(ret_value);
 }
 
+/* BULKI_put_incremental copies the key/value structs, so only their shells are freed here */
+static void
+tf_put(BULKI *bulki, char *key, BULKI_Entity *value)
+{
+    BULKI_Entity *key_ent = BULKI_singleton_ENTITY(key, PDC_STRING);
+
+    BULKI_put_incremental(bulki, key_ent, value);
+    key_ent = PDC_free(key_ent);
+    value   = PDC_free(value);
+}
+
+static void
+tf_put_uint64(BULKI *bulki, char *key, uint64_t value)
+{
+    tf_put(bulki, key, BULKI_ENTITY(&value, 1, PDC_UINT64, PDC_CLS_ITEM));
+}
+
+static void
+tf_put_str(BULKI *bulki, char *key, char *value)
+{
+    tf_put(bulki, key, BULKI_ENTITY(value ? value : "", 1, PDC_STRING, PDC_CLS_ITEM));
+}
+
+static void
+tf_append(BULKI_Entity *array, BULKI *item)
+{
+    BULKI_ENTITY_append_BULKI_incremental(array, item);
+    item = PDC_free(item);
+}
+
+static BULKI_Entity *
+tf_new_array(size_t count)
+{
+    return empty_BULKI_Array_Entity_with_capacity(count > 0 ? count : 1);
+}
+
+/* One entry of "functions" or "states": the parameters a graph edge/vertex holds per region */
+static BULKI *
+tf_checkpoint_params(char *name, PDC_VECTOR *params_vector)
+{
+    size_t        num_params = pdc_vector_size(params_vector);
+    BULKI *       owner      = BULKI_init(2);
+    BULKI_Entity *params     = tf_new_array(num_params);
+
+    for (size_t i = 0; i < num_params; i++) {
+        pdc_tf_dg_params_t *param = pdc_vector_get(params_vector, i);
+        BULKI *             item  = BULKI_init(3);
+
+        tf_put_uint64(item, "flat_conceptual_offset", param->flat_conceptual_offset);
+        tf_put_uint64(item, "size", param->params_size);
+        if (param->params_size > 0)
+            tf_put(item, "data", BULKI_ENTITY(param->params, param->params_size, PDC_UINT8, PDC_CLS_ARRAY));
+        tf_append(params, item);
+    }
+    tf_put_str(owner, "name", name);
+    tf_put(owner, "params", params);
+
+    return owner;
+}
+
+BULKI_Entity *
+PDCtf_checkpoint(void)
+{
+    FUNC_ENTER(NULL);
+
+    size_t        num_objs = pdc_vector_size(tf_obj_id_to_dg_vector_g);
+    BULKI_Entity *objs     = tf_new_array(num_objs);
+
+    for (size_t o = 0; o < num_objs; o++) {
+        pdc_tf_obj_id_to_dg_t *obj          = pdc_vector_get(tf_obj_id_to_dg_vector_g, o);
+        PDC_VECTOR *           mappings_vec = obj->pdc_tf_obj.region_mappings_vector;
+        size_t                 num_mappings = pdc_vector_size(mappings_vec);
+        BULKI *                obj_bulki    = BULKI_init(5);
+        BULKI_Entity *         mappings     = tf_new_array(num_mappings);
+        BULKI_Entity *         functions    = tf_new_array(obj->dg->edge_count);
+        BULKI_Entity *         states       = tf_new_array(obj->dg->vertex_count);
+
+        for (size_t r = 0; r < num_mappings; r++) {
+            pdc_tf_region_mapping_t *mapping = pdc_vector_get(mappings_vec, r);
+            BULKI *                  item    = BULKI_init(11);
+
+            tf_put_uint64(item, "dg_id", mapping->region_state.dg_id);
+            tf_put_str(item, "cur_state", mapping->region_state.cur_state);
+            tf_put_str(item, "client_state", mapping->region_state.client_state);
+            tf_put_str(item, "store_state", mapping->region_state.store_state);
+
+            tf_put_uint64(item, "conceptual_ndim", mapping->conceptual_region.ndim);
+            tf_put_uint64(item, "conceptual_type", mapping->conceptual_region.pdc_var_type);
+            tf_put(item, "conceptual_offset",
+                   BULKI_ENTITY(mapping->conceptual_offset, DIM_MAX, PDC_UINT64, PDC_CLS_ARRAY));
+            tf_put(item, "conceptual_size",
+                   BULKI_ENTITY(mapping->conceptual_region.size, DIM_MAX, PDC_UINT64, PDC_CLS_ARRAY));
+
+            tf_put_uint64(item, "actual_ndim", mapping->actual_region.ndim);
+            tf_put_uint64(item, "actual_type", mapping->actual_region.pdc_var_type);
+            tf_put(item, "actual_size",
+                   BULKI_ENTITY(mapping->actual_region.size, DIM_MAX, PDC_UINT64, PDC_CLS_ARRAY));
+            tf_append(mappings, item);
+        }
+        for (uint32_t e = 0; e < obj->dg->edge_count; e++) {
+            pdc_tf_func_t *f = obj->dg->edges[e]->data;
+            tf_append(functions, tf_checkpoint_params(f->name, f->pdc_tf_dg_params_vector));
+        }
+        for (uint32_t v = 0; v < obj->dg->vertex_count; v++) {
+            pdc_tf_state_t *s = obj->dg->vertices[v]->data;
+            tf_append(states, tf_checkpoint_params(s->name, s->pdc_tf_dg_params_vector));
+        }
+
+        tf_put_uint64(obj_bulki, "obj_id", obj->obj_id);
+        tf_put_str(obj_bulki, "json_filepath", (char *)obj->dg->data);
+        tf_put(obj_bulki, "region_mappings", mappings);
+        tf_put(obj_bulki, "functions", functions);
+        tf_put(obj_bulki, "states", states);
+        tf_append(objs, obj_bulki);
+    }
+
+    FUNC_LEAVE(objs);
+}
+
+/* Value of key if it has the expected type and at least min_count elements, else NULL */
+static BULKI_Entity *
+tf_get(BULKI *bulki, char *key, pdc_c_var_type_t type, pdc_c_var_class_t class, uint64_t min_count)
+{
+    BULKI_Entity *key_ent = BULKI_singleton_ENTITY(key, PDC_STRING);
+    BULKI_Entity *value   = BULKI_get(bulki, key_ent);
+
+    BULKI_Entity_free(key_ent, 1);
+    if (value == NULL || value->pdc_type != type || value->pdc_class != class || value->count < min_count ||
+        (min_count > 0 && value->data == NULL)) {
+        LOG_ERROR("Missing or invalid \"%s\" in transformation checkpoint\n", key);
+        return NULL;
+    }
+    return value;
+}
+
+static perr_t
+tf_get_uint64(BULKI *bulki, char *key, pdc_c_var_class_t class, uint64_t *out, uint64_t count)
+{
+    BULKI_Entity *value = tf_get(bulki, key, PDC_UINT64, class, count);
+
+    if (value == NULL)
+        return FAIL;
+    memcpy(out, value->data, count * sizeof(uint64_t));
+    return SUCCEED;
+}
+
+static char *
+tf_get_str(BULKI *bulki, char *key)
+{
+    BULKI_Entity *value = tf_get(bulki, key, PDC_STRING, PDC_CLS_ITEM, 1);
+
+    return value ? strdup((char *)value->data) : NULL;
+}
+
+static perr_t
+tf_restart_params(BULKI *owner, char *expected_name, PDC_VECTOR **params_vector)
+{
+    FUNC_ENTER(NULL);
+
+    perr_t              ret_value = SUCCEED;
+    char *              name      = tf_get_str(owner, "name");
+    BULKI_Entity *      params    = tf_get(owner, "params", PDC_BULKI, PDC_CLS_ARRAY, 0);
+    pdc_tf_dg_params_t *param     = NULL;
+
+    if (name == NULL || params == NULL)
+        PGOTO_DONE(FAIL);
+    /* Parameters are matched to the graph by position, so it must not have changed since */
+    if (strcmp(name, expected_name) != 0)
+        PGOTO_ERROR(FAIL, "Graph definition changed since the checkpoint: expected \"%s\", found \"%s\"", name,
+                    expected_name);
+
+    /* Left NULL when empty, as in a graph that has not been executed yet */
+    if (params->count > 0)
+        *params_vector = pdc_vector_create(PDC_MAX(params->count, 8), 2.0);
+    for (size_t i = 0; i < params->count; i++) {
+        BULKI *item = BULKI_ENTITY_get_BULKI(params, i);
+
+        param = PDC_calloc(1, sizeof(pdc_tf_dg_params_t));
+        if (tf_get_uint64(item, "flat_conceptual_offset", PDC_CLS_ITEM, &param->flat_conceptual_offset, 1) !=
+                SUCCEED ||
+            tf_get_uint64(item, "size", PDC_CLS_ITEM, &param->params_size, 1) != SUCCEED)
+            PGOTO_DONE(FAIL);
+        if (param->params_size > 0) {
+            BULKI_Entity *data = tf_get(item, "data", PDC_UINT8, PDC_CLS_ARRAY, param->params_size);
+            if (data == NULL)
+                PGOTO_DONE(FAIL);
+            param->params = PDC_malloc(param->params_size);
+            memcpy(param->params, data->data, param->params_size);
+        }
+        pdc_vector_add(*params_vector, param);
+        param = NULL;
+    }
+
+done:
+    param = PDC_free(param);
+    free(name);
+    FUNC_LEAVE(ret_value);
+}
+
+static perr_t
+tf_restart_region_mapping(BULKI *item, pdc_tf_region_mapping_t *mapping)
+{
+    FUNC_ENTER(NULL);
+
+    perr_t   ret_value = SUCCEED;
+    uint64_t dg_id, ndim, type, actual_ndim, actual_type;
+
+    mapping->region_state.cur_state    = tf_get_str(item, "cur_state");
+    mapping->region_state.client_state = tf_get_str(item, "client_state");
+    mapping->region_state.store_state  = tf_get_str(item, "store_state");
+    if (mapping->region_state.cur_state == NULL || mapping->region_state.client_state == NULL ||
+        mapping->region_state.store_state == NULL)
+        PGOTO_DONE(FAIL);
+
+    if (tf_get_uint64(item, "dg_id", PDC_CLS_ITEM, &dg_id, 1) != SUCCEED ||
+        tf_get_uint64(item, "conceptual_ndim", PDC_CLS_ITEM, &ndim, 1) != SUCCEED ||
+        tf_get_uint64(item, "conceptual_type", PDC_CLS_ITEM, &type, 1) != SUCCEED ||
+        tf_get_uint64(item, "conceptual_offset", PDC_CLS_ARRAY, mapping->conceptual_offset, DIM_MAX) !=
+            SUCCEED ||
+        tf_get_uint64(item, "conceptual_size", PDC_CLS_ARRAY, mapping->conceptual_region.size, DIM_MAX) !=
+            SUCCEED ||
+        tf_get_uint64(item, "actual_ndim", PDC_CLS_ITEM, &actual_ndim, 1) != SUCCEED ||
+        tf_get_uint64(item, "actual_type", PDC_CLS_ITEM, &actual_type, 1) != SUCCEED ||
+        tf_get_uint64(item, "actual_size", PDC_CLS_ARRAY, mapping->actual_region.size, DIM_MAX) != SUCCEED)
+        PGOTO_DONE(FAIL);
+    if (ndim > DIM_MAX || actual_ndim > DIM_MAX)
+        PGOTO_ERROR(FAIL, "Invalid region dimensionality in transformation checkpoint");
+
+    mapping->region_state.dg_id             = dg_id;
+    mapping->conceptual_region.ndim         = ndim;
+    mapping->conceptual_region.pdc_var_type = type;
+    mapping->actual_region.ndim             = actual_ndim;
+    mapping->actual_region.pdc_var_type     = actual_type;
+
+done:
+    FUNC_LEAVE(ret_value);
+}
+
+perr_t
+PDCtf_restart_init(BULKI_Entity *transformations)
+{
+    FUNC_ENTER(NULL);
+
+    perr_t ret_value     = SUCCEED;
+    char * json_filepath = NULL;
+
+    if (transformations == NULL || transformations->pdc_type != PDC_BULKI)
+        PGOTO_ERROR(FAIL, "Invalid transformation checkpoint");
+
+    if (tf_obj_id_to_dg_vector_g == NULL)
+        tf_obj_id_to_dg_vector_g = pdc_vector_create(PDC_MAX(transformations->count, 8), 2.0);
+
+    for (size_t o = 0; o < transformations->count; o++) {
+        BULKI *                obj_bulki = BULKI_ENTITY_get_BULKI(transformations, o);
+        pdc_tf_obj_id_to_dg_t *obj       = PDC_calloc(1, sizeof(pdc_tf_obj_id_to_dg_t));
+        uint64_t               obj_id;
+
+        json_filepath           = tf_get_str(obj_bulki, "json_filepath");
+        BULKI_Entity *mappings  = tf_get(obj_bulki, "region_mappings", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        BULKI_Entity *functions = tf_get(obj_bulki, "functions", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        BULKI_Entity *states    = tf_get(obj_bulki, "states", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        if (json_filepath == NULL || mappings == NULL || functions == NULL || states == NULL ||
+            tf_get_uint64(obj_bulki, "obj_id", PDC_CLS_ITEM, &obj_id, 1) != SUCCEED)
+            PGOTO_ERROR(FAIL, "Invalid transformation checkpoint entry");
+
+        obj->obj_id = obj_id;
+        obj->dg     = PDCtf_dg_json_create_common(json_filepath);
+        if (obj->dg == NULL)
+            PGOTO_ERROR(FAIL,
+                        "Failed to reload transformation graph \"%s\" on restart; the JSON graph definition "
+                        "file must still exist at its original path",
+                        json_filepath);
+        if (functions->count != obj->dg->edge_count ||
+            states->count != obj->dg->vertex_count)
+            PGOTO_ERROR(FAIL, "Transformation graph \"%s\" changed since the checkpoint", json_filepath);
+
+        obj->pdc_tf_obj.region_mappings_vector = pdc_vector_create(PDC_MAX(mappings->count, 8), 2.0);
+        for (size_t r = 0; r < mappings->count; r++) {
+            pdc_tf_region_mapping_t *mapping = PDC_calloc(1, sizeof(pdc_tf_region_mapping_t));
+            pdc_vector_add(obj->pdc_tf_obj.region_mappings_vector, mapping);
+            if (tf_restart_region_mapping(BULKI_ENTITY_get_BULKI(mappings, r), mapping) != SUCCEED)
+                PGOTO_ERROR(FAIL, "Failed to restore a transformed region");
+        }
+        for (uint32_t e = 0; e < obj->dg->edge_count; e++) {
+            pdc_tf_func_t *f = obj->dg->edges[e]->data;
+            if (tf_restart_params(BULKI_ENTITY_get_BULKI(functions, e), f->name,
+                                  &f->pdc_tf_dg_params_vector) != SUCCEED)
+                PGOTO_ERROR(FAIL, "Failed to restore function parameters for \"%s\"", json_filepath);
+        }
+        for (uint32_t v = 0; v < obj->dg->vertex_count; v++) {
+            pdc_tf_state_t *s = obj->dg->vertices[v]->data;
+            if (tf_restart_params(BULKI_ENTITY_get_BULKI(states, v), s->name, &s->pdc_tf_dg_params_vector) !=
+                SUCCEED)
+                PGOTO_ERROR(FAIL, "Failed to restore state parameters for \"%s\"", json_filepath);
+        }
+        pdc_vector_add(tf_obj_id_to_dg_vector_g, obj);
+        free(json_filepath);
+        json_filepath = NULL;
+    }
+
+done:
+    free(json_filepath);
+    FUNC_LEAVE(ret_value);
+}
+
 #endif // IS_PDC_SERVER

@@ -114,6 +114,7 @@ set(PROGRAMS
   transformation/compression_encryption_transform_2D
   transformation/compression_encryption_transform_3D
   transformation/all_compression_transform
+  transformation/transform_checkpoint
 
   analysis/vector_magnitude_test
   analysis/vector_magnitude_2d_test
@@ -127,6 +128,10 @@ set(PROGRAMS
   analysis/bench_curl_eager
   analysis/bench_curl_write
   analysis/bench_curl_analyze
+
+  tags/kvtag_add_scale
+  tags/kvtag_get_verify_scale
+  misc/pdc_export_checkpoint_seed
 )
 
 # Use C compiler for C files
@@ -189,6 +194,33 @@ if(CUDA_ENABLED)
   # plain .c source and a C-only linker.
   add_executable(cuda_smoke_test ${CMAKE_CURRENT_SOURCE_DIR}/analysis/cuda_smoke_test.cu)
   set_target_properties(cuda_smoke_test PROPERTIES CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
+endif()
+
+# HDF5 verifier for pdc_export checkpoint round-trip (does not need libpdc).
+# Prefer serial HDF5: with CMAKE_C_COMPILER=mpicc, FindHDF5 may probe parallel
+# HDF5 via MPI and hang on some CI runners (e.g. GitHub AWS).
+if(NOT DEFINED HDF5_PREFER_PARALLEL)
+  set(HDF5_PREFER_PARALLEL OFF)
+endif()
+if(NOT HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT})
+  if(EXISTS "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+    set(HDF5_ROOT "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+  endif()
+endif()
+find_package(HDF5 MODULE COMPONENTS C)
+if(NOT HDF5_FOUND)
+  find_package(HDF5 NO_MODULE NAMES hdf5 COMPONENTS C shared)
+  if(HDF5_FOUND)
+    set(HDF5_LIBRARIES ${HDF5_LIBRARIES} hdf5-shared)
+    set(HDF5_INCLUDE_DIRS ${HDF5_INCLUDE_DIRS} ${HDF5_INCLUDE_DIR})
+  endif()
+endif()
+if(HDF5_FOUND)
+  add_executable(pdc_export_checkpoint_verify misc/pdc_export_checkpoint_verify.c)
+  target_include_directories(pdc_export_checkpoint_verify PRIVATE ${HDF5_INCLUDE_DIRS})
+  target_link_libraries(pdc_export_checkpoint_verify ${HDF5_LIBRARIES})
+else()
+  message(WARNING "HDF5 not found; pdc_export_checkpoint test will be skipped.")
 endif()
 
 if(BUILD_MPI_TESTING)
@@ -291,6 +323,12 @@ set(SCRIPTS
   run_multiple_test.sh
   run_multiple_mpi_test.sh
   run_checkpoint_restart_test.sh
+  run_checkpoint_restart_test_with_prog_param.sh
+  run_checkpoint_restart_mpi_test_with_prog_param.sh
+  run_checkpoint_then_tool_test.sh
+  pdc_ls_checkpoint_verify.sh
+  pdc_ls_transform_verify.sh
+  run_checkpoint_export_test.sh
 )
 
 foreach(script ${SCRIPTS})
@@ -350,9 +388,10 @@ add_test(NAME region_transfer_write_read WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPU
 #   test(s)                                   graph(s)                   needs
 #   compression_transform{,_2D,_3D},          tf_client/graphs/zfp.json  ZFP
 #     attach_obj_compression_transform,
-#     all_compression_transform
+#     all_compression_transform,
+#     transform_checkpoint_restart, pdc_ls_transform_checkpoint
 #   compression_encryption_transform{,_2D,_3D}, zfp_libsod.json          ZFP + libsodium
-#     multi_region_transform
+#     multi_region_transform, transform_checkpoint_restart_encrypted
 #   compression_transform_gpu                 zfp_gpu.json               ZFP + CUDA
 #   vector_magnitude_test, _2d_test,          an_client/graphs/*.json    (built-in only)
 #     vector_magnitude_view_test
@@ -373,6 +412,14 @@ if(ZFP_ENABLED)
   set_tests_properties(compression_transform compression_transform_2D compression_transform_3D
                        attach_obj_compression_transform all_compression_transform
                        PROPERTIES LABELS transform)
+  # Transformations restored from a server checkpoint, and listed offline by pdc_ls. Clients exit
+  # with 0 when the server did not come up, hence FAIL_REGULAR_EXPRESSION.
+  add_test(NAME transform_checkpoint_restart WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_restart_test_with_prog_param.sh "./transform_checkpoint write zfp.json" "./transform_checkpoint read" "./transform_checkpoint read")
+  set_tests_properties(transform_checkpoint_restart PROPERTIES LABELS "serial;transform" FAIL_REGULAR_EXPRESSION "Server is not ready")
+  if(BUILD_TOOLS)
+    add_test(NAME pdc_ls_transform_checkpoint WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_then_tool_test.sh "./transform_checkpoint write zfp.json" "./pdc_ls_transform_verify.sh")
+    set_tests_properties(pdc_ls_transform_checkpoint PROPERTIES LABELS "serial;transform")
+  endif()
   # Region analysis whose inputs are also compressed
   add_test(NAME vector_magnitude_compressed_test WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_compressed_test)
   set_tests_properties(vector_magnitude_compressed_test PROPERTIES LABELS analysis)
@@ -380,6 +427,7 @@ else()
   list(APPEND PDC_TF_SKIPPED_TESTS
        compression_transform compression_transform_2D compression_transform_3D
        attach_obj_compression_transform all_compression_transform
+       transform_checkpoint_restart pdc_ls_transform_checkpoint
        vector_magnitude_compressed_test)
 endif()
 
@@ -388,6 +436,9 @@ if(ZFP_ENABLED AND LIBSODIUM_ENABLED)
   add_test(NAME compression_encryption_transform WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./compression_encryption_transform)
   add_test(NAME compression_encryption_transform_2D WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./compression_encryption_transform_2D)
   add_test(NAME compression_encryption_transform_3D WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./compression_encryption_transform_3D)
+  # Multi-step graph restored from a server checkpoint
+  add_test(NAME transform_checkpoint_restart_encrypted WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_restart_test_with_prog_param.sh "./transform_checkpoint write zfp_libsod.json" "./transform_checkpoint read")
+  set_tests_properties(transform_checkpoint_restart_encrypted PROPERTIES LABELS "serial;transform" FAIL_REGULAR_EXPRESSION "Server is not ready")
   # Transformations multi-region transfer
   add_test(NAME multi_region_transform WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./multi_region_transform)
   set_tests_properties(compression_encryption_transform compression_encryption_transform_2D
@@ -396,7 +447,8 @@ if(ZFP_ENABLED AND LIBSODIUM_ENABLED)
 else()
   list(APPEND PDC_TF_SKIPPED_TESTS
        compression_encryption_transform compression_encryption_transform_2D
-       compression_encryption_transform_3D multi_region_transform)
+       compression_encryption_transform_3D multi_region_transform
+       transform_checkpoint_restart_encrypted)
 endif()
 
 if(ZFP_ENABLED AND CUDA_ENABLED)
@@ -464,7 +516,12 @@ add_test(NAME read_obj_int64   WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTOR
 add_test(NAME read_obj_uint64  WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./read_obj o 1 uint64)
 add_test(NAME read_obj_int16   WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./read_obj o 1 int16)
 add_test(NAME read_obj_int8    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./read_obj o 1 int8)
-add_test(NAME vpicio_bdcats_transfer_request     WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_multiple_test.sh ./vpicio ./bdcats)
+add_test(NAME vpicio_bdcats_transfer_request    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_multiple_test.sh ./vpicio ./bdcats)
+add_test(NAME kvtag_checkpoint_restart          WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_restart_test_with_prog_param.sh "./kvtag_add_scale 1000 100" "./kvtag_get_verify_scale 1000 100")
+add_test(NAME pdc_ls_checkpoint                 WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_then_tool_test.sh "./obj_put_data" "./pdc_ls_checkpoint_verify.sh")
+if(HDF5_FOUND)
+  add_test(NAME pdc_export_checkpoint           WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_export_test.sh "./pdc_export_checkpoint_seed" "./pdc_export pdc_tmp -f hdf5" "./pdc_export_checkpoint_verify")
+endif()
 
 
 set_tests_properties(pdc_init           PROPERTIES LABELS serial)
@@ -537,6 +594,11 @@ set_tests_properties(read_obj_uint64   PROPERTIES LABELS serial)
 set_tests_properties(read_obj_int16    PROPERTIES LABELS serial)
 set_tests_properties(read_obj_int8     PROPERTIES LABELS serial)
 set_tests_properties(vpicio_bdcats_transfer_request      PROPERTIES LABELS serial)
+set_tests_properties(kvtag_checkpoint_restart      PROPERTIES LABELS serial)
+set_tests_properties(pdc_ls_checkpoint             PROPERTIES LABELS serial)
+if(HDF5_FOUND)
+  set_tests_properties(pdc_export_checkpoint       PROPERTIES LABELS serial)
+endif()
 
 if(BUILD_MPI_TESTING)
     add_test(NAME read_obj_shared_int WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND mpi_test.sh ./read_obj_shared ${MPI_RUN_CMD} 4 6 o 1 int)
@@ -609,6 +671,7 @@ if(BUILD_MPI_TESTING)
     add_test(NAME obj_get_data_mpi   WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND mpi_test.sh ./obj_get_data ${MPI_RUN_CMD} 4 6 )
     add_test(NAME vpicio_bdcats_mpi WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_multiple_mpi_test.sh ${MPI_RUN_CMD} 4 6 ./vpicio ./bdcats)
     add_test(NAME vpicio_mpi_small_cache WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND mpi_test.sh ./vpicio ${MPI_RUN_CMD} 1 16)
+    add_test(NAME kvtag_checkpoint_restart_mpi WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_restart_mpi_test_with_prog_param.sh ${MPI_RUN_CMD} 2 4 "./kvtag_add_scale 1000 100" "./kvtag_get_verify_scale 1000 100")
 
     set_tests_properties(read_obj_shared_int                  PROPERTIES LABELS "parallel;parallel_obj" )
     set_tests_properties(read_obj_shared_float                PROPERTIES LABELS "parallel;parallel_obj" )
@@ -680,4 +743,5 @@ if(BUILD_MPI_TESTING)
     set_tests_properties(obj_info_mpi                         PROPERTIES LABELS "parallel;parallel_obj" )
     set_tests_properties(obj_put_data_mpi                     PROPERTIES LABELS "parallel;parallel_obj" )
     set_tests_properties(obj_get_data_mpi                     PROPERTIES LABELS "parallel;parallel_obj" )
+    set_tests_properties(kvtag_checkpoint_restart_mpi         PROPERTIES LABELS "parallel;parallel_checkpoint" )
 endif()
