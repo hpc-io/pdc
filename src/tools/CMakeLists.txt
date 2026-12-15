@@ -121,7 +121,6 @@ foreach(program ${PROGRAMS})
 endforeach(program)
 
 # Link offline BULKI checkpoint reader into tools that consume metadata checkpoints.
-# Call sites are switched in follow-up commits; compiling/linking first keeps this unit reviewable.
 target_link_libraries(pdc_ls pdc_offline_checkpoint)
 target_link_libraries(pdc_export pdc_offline_checkpoint)
 
