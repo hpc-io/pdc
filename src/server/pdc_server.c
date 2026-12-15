@@ -76,14 +76,7 @@ sqlite3 *sqlite3_db_g;
 
 #include "bulki.h"
 #include "bulki_serde.h"
-
-// PDC checkpoint version management
-#define PDC_CHECKPOINT_MAGIC_2026 "PDC26.03" // Year 2026, month 03
-#define PDC_CHECKPOINT_MAGIC_2027 "PDC27.01" // Year 2027, month 01
-
-#define PDC_CHECKPOINT_MAGIC_LEN           8 // All must be same length
-#define PDC_CHECKPOINT_MAGIC_CURRENT       PDC_CHECKPOINT_MAGIC_2026
-#define PDC_CHECKPOINT_VERSION_MATCH(m, v) (strncmp((m), (v), 8) == 0)
+#include "pdc_checkpoint_format.h"
 
 // Check how long PDC has run every OP_INTERVAL operations
 #define PDC_CHECKPOINT_CHK_OP_INTERVAL 2000
