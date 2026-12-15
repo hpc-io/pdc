@@ -550,6 +550,8 @@ pdc_ls(FileNameNode *file_name_node, int argc, char *argv[])
         int    n_entry, count, i, j, nobj = 0, all_nobj = 0, all_n_region, n_region, n_objs, total_region = 0,
                                   n_kvtag, key_len;
         int                          n_cont, all_cont;
+        uint64_t                     id_seq;
+        uint32_t                     kv_size;
         pdc_metadata_t *             metadata, *elt;
         region_list_t *              region_list;
         uint32_t *                   hash_key;
@@ -562,6 +564,12 @@ pdc_ls(FileNameNode *file_name_node, int argc, char *argv[])
             LOG_ERROR("Checkpoint file open FAILED [%s]", filename);
             ret_value = FAIL;
             continue;
+        }
+
+        // Skip the id counter that PDC_Server_checkpoint() writes first
+        if (fread(&id_seq, sizeof(uint64_t), 1, file) != 1) {
+            LOG_ERROR("Read failed for id counter\n");
+            return;
         }
 
         if (fread(&n_cont, sizeof(int), 1, file) != 1) {
@@ -599,6 +607,20 @@ pdc_ls(FileNameNode *file_name_node, int argc, char *argv[])
             if (fread(cont_entry->tags, sizeof(cont_entry->tags), 1, file) != 1) {
                 LOG_ERROR("Read failed for cont_entry tags\n");
                 return;
+            }
+            // Container kv tags are not displayed, so just skip over them:
+            // key_len, key, value size, value type, value
+            if (fread(&n_kvtag, sizeof(int), 1, file) != 1) {
+                LOG_ERROR("Read failed for cont_entry n_kvtag\n");
+                return;
+            }
+            for (j = 0; j < n_kvtag; j++) {
+                if (fread(&key_len, sizeof(int), 1, file) != 1 || key_len <= 0 ||
+                    fseek(file, key_len, SEEK_CUR) != 0 || fread(&kv_size, sizeof(uint32_t), 1, file) != 1 ||
+                    fseek(file, (long)sizeof(int8_t) + (long)kv_size, SEEK_CUR) != 0) {
+                    LOG_ERROR("Read failed for cont_entry kvtag\n");
+                    return;
+                }
             }
             if (cont_entry->n_obj > 0) {
                 cont_entry->obj_ids     = (uint64_t *)malloc(sizeof(uint64_t) * cont_entry->n_obj);
