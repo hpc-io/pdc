@@ -2437,9 +2437,10 @@ PDC_Server_container_add_objs(int n_obj, uint64_t *obj_ids, uint8_t *entry_types
 
         // Check if need to allocate space
         if (cont_entry->n_allocated == 0) {
-            cont_entry->n_allocated = PDC_ALLOC_BASE_NUM;
-            cont_entry->obj_ids     = (uint64_t *)PDC_calloc(sizeof(uint64_t), PDC_ALLOC_BASE_NUM);
-            cont_entry->entry_types = (uint8_t *)PDC_calloc(sizeof(uint8_t), PDC_ALLOC_BASE_NUM);
+            // The first add may already carry more than PDC_ALLOC_BASE_NUM entries
+            cont_entry->n_allocated = n_new > PDC_ALLOC_BASE_NUM ? n_new : PDC_ALLOC_BASE_NUM;
+            cont_entry->obj_ids     = (uint64_t *)PDC_calloc(sizeof(uint64_t), cont_entry->n_allocated);
+            cont_entry->entry_types = (uint8_t *)PDC_calloc(sizeof(uint8_t), cont_entry->n_allocated);
             total_mem_usage_g += (sizeof(uint64_t) + sizeof(uint8_t)) * cont_entry->n_allocated;
         }
         else if (cont_entry->n_allocated < cont_entry->n_obj + n_new) {
