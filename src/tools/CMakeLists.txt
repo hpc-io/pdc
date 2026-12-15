@@ -22,8 +22,18 @@ if(MERCURY_FOUND)
   set(TOOLS_EXT_LIB ${MERCURY_LIBRARIES} ${TOOLS_EXT_LIB})
 endif()
 
-#HDF5
-find_package(HDF5 MODULE)
+# HDF5
+# Prefer serial HDF5: with CMAKE_C_COMPILER=mpicc, FindHDF5 may probe parallel
+# HDF5 via MPI and hang on some CI runners (e.g. GitHub AWS).
+if(NOT DEFINED HDF5_PREFER_PARALLEL)
+  set(HDF5_PREFER_PARALLEL OFF)
+endif()
+if(NOT HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT})
+  if(EXISTS "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+    set(HDF5_ROOT "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+  endif()
+endif()
+find_package(HDF5 MODULE COMPONENTS C)
   if(NOT HDF5_FOUND)
     message(STATUS "Could not find HDF5, fallback to NO_MODULE mode.")
     find_package(HDF5 NO_MODULE NAMES hdf5 COMPONENTS C shared)

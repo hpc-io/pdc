@@ -133,7 +133,17 @@ foreach(program ${PROGRAMS})
 endforeach()
 
 # HDF5 verifier for pdc_export checkpoint round-trip (does not need libpdc).
-find_package(HDF5 MODULE)
+# Prefer serial HDF5: with CMAKE_C_COMPILER=mpicc, FindHDF5 may probe parallel
+# HDF5 via MPI and hang on some CI runners (e.g. GitHub AWS).
+if(NOT DEFINED HDF5_PREFER_PARALLEL)
+  set(HDF5_PREFER_PARALLEL OFF)
+endif()
+if(NOT HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT})
+  if(EXISTS "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+    set(HDF5_ROOT "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+  endif()
+endif()
+find_package(HDF5 MODULE COMPONENTS C)
 if(NOT HDF5_FOUND)
   find_package(HDF5 NO_MODULE NAMES hdf5 COMPONENTS C shared)
   if(HDF5_FOUND)
