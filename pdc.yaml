@@ -79,7 +79,8 @@ communication:
   transport: ofi+tcp
 
   # Hostname/IP servers advertise themselves as, and clients connect to.
-  # Leave as "" to auto-detect via gethostname() on each server.
+  # Leave as "" to use HG_HOST if set, otherwise auto-detect via gethostname()
+  # on each server.
   # Legacy env var: HG_HOST.
   hostname: ""
 
@@ -149,8 +150,8 @@ server:
   # Legacy env var: PDC_SORT_READ (presence alone used to enable it).
   sort_read: false
 
-  # Where object data files get written. "" = use $SCRATCH if set in the
-  # environment, otherwise fall back to the current directory.
+  # Where object data files get written. "" = use PDC_DATA_LOC if set, then
+  # $SCRATCH, otherwise fall back to the current directory.
   # Legacy env var: PDC_DATA_LOC.
   data_loc: ""
 
@@ -225,7 +226,8 @@ backend:
   # writes before they drain to the main (usually slower) parallel file
   # system.
   burst_buffer:
-    # Directory to use as the burst buffer. "" = fall back to server.data_loc.
+    # Directory to use as the burst buffer. "" = use PDC_BB_LOC if
+    # set, otherwise fall back to server.data_loc.
     # Legacy env var: PDC_BB_LOC.
     path: ""
 

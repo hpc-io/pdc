@@ -431,7 +431,8 @@ For backward compatibility, the individual environment variables below still
 work exactly as before when ``PDC_CONFIG`` is not set (or doesn't mention a
 given key) -- they are not deprecated, just superseded by the YAML file as
 the recommended single place to look. If both are set for the same
-parameter, the YAML file wins.
+parameter, the YAML file wins. An empty string (``""``) in the YAML file counts
+as not set, so the environment variable still applies.
 
 - PDC_DEBUG: Enable verbose debug logging.
 - PDC_TMPDIR: PDC's own scratch/bookkeeping directory (not object data; see PDC_DATA_LOC).

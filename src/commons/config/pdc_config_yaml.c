@@ -110,9 +110,12 @@ resolve_long(const char *yaml_path, const char *legacy_env, long dflt, long *out
         *out = v;
 }
 
+/* Same order as resolve_long(), but an empty YAML string counts as unset, so a
+ * `key: ""` copied from the sample pdc.yaml does not hide the env var. */
 static void
 resolve_str(const char *yaml_path, const char *legacy_env, const char *dflt, char *out, size_t out_len)
 {
+    char  buf[PDC_CONFIG_STR_LEN];
     char *e;
 
     strncpy(out, dflt, out_len - 1);
@@ -124,7 +127,10 @@ resolve_str(const char *yaml_path, const char *legacy_env, const char *dflt, cha
         out[out_len - 1] = '\0';
     }
 
-    yaml_get_str(yaml_path, out, out_len);
+    if (yaml_get_str(yaml_path, buf, sizeof(buf)) && buf[0] != '\0') {
+        strncpy(out, buf, out_len - 1);
+        out[out_len - 1] = '\0';
+    }
 }
 
 /* For legacy env vars whose mere *presence* toggles a feature on, regardless
