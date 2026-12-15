@@ -246,6 +246,8 @@ PDC_config_load(void)
     pdc_config_g.base_port = (int)tmp;
     resolve_long("/communication/port_range", NULL, 32, &tmp);
     pdc_config_g.port_range = (int)tmp;
+    if (pdc_config_g.port_range < 1) /* used as a modulus by the server */
+        pdc_config_g.port_range = 32;
     resolve_long("/communication/drc_key", "PDC_DRC_KEY", 0, &tmp);
     pdc_config_g.drc_key = (uint32_t)tmp;
 
@@ -257,7 +259,8 @@ PDC_config_load(void)
         char  lookup_mode[32] = "local";
         char *e               = getenv("PDC_CLIENT_LOOKUP");
         if (e != NULL) {
-            strncpy(lookup_mode, e, sizeof(lookup_mode) - 1);
+            /* Legacy semantics: "ALL" selects every server, any other value disables lookup */
+            strncpy(lookup_mode, strcmp(e, "ALL") == 0 ? "all" : "disabled", sizeof(lookup_mode) - 1);
             lookup_mode[sizeof(lookup_mode) - 1] = '\0';
         }
         yaml_get_str("/client/lookup_mode", lookup_mode, sizeof(lookup_mode));
