@@ -99,11 +99,21 @@ set(PROGRAMS
   pdc_import
   pdc_export
   pdc_ls
-  pdc_import_eqsim
-  pdc_access_eqsim
-  pdc_query_eqsim
-  hdf5_access_eqsim
   )
+
+# eqsim tools call H5Pset_fapl_mpio / H5Pset_dxpl_mpio (parallel HDF5 only).
+# FindHDF5 MODULE sets HDF5_IS_PARALLEL; if unset (NO_MODULE path), skip eqsim.
+if(HDF5_IS_PARALLEL)
+  list(APPEND PROGRAMS
+    pdc_import_eqsim
+    pdc_access_eqsim
+    pdc_query_eqsim
+    hdf5_access_eqsim
+  )
+  message(STATUS "Parallel HDF5 detected; building eqsim tools")
+else()
+  message(STATUS "Parallel HDF5 not detected; skipping eqsim tools")
+endif()
 
 add_library(pdc_offline_checkpoint STATIC pdc_offline_checkpoint.c)
 target_include_directories(pdc_offline_checkpoint PUBLIC
