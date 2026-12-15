@@ -10,6 +10,7 @@
 
 #include "hdf5.h"
 #include "pdc.h"
+#include "pdc_client_connect.h"
 #include "pdc_client_server_common.h"
 
 int

@@ -22,8 +22,18 @@ if(MERCURY_FOUND)
   set(TOOLS_EXT_LIB ${MERCURY_LIBRARIES} ${TOOLS_EXT_LIB})
 endif()
 
-#HDF5
-find_package(HDF5 MODULE)
+# HDF5
+# Prefer serial HDF5: with CMAKE_C_COMPILER=mpicc, FindHDF5 may probe parallel
+# HDF5 via MPI and hang on some CI runners (e.g. GitHub AWS).
+if(NOT DEFINED HDF5_PREFER_PARALLEL)
+  set(HDF5_PREFER_PARALLEL OFF)
+endif()
+if(NOT HDF5_ROOT AND NOT DEFINED ENV{HDF5_ROOT})
+  if(EXISTS "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+    set(HDF5_ROOT "/usr/lib/x86_64-linux-gnu/hdf5/serial")
+  endif()
+endif()
+find_package(HDF5 MODULE COMPONENTS C)
   if(NOT HDF5_FOUND)
     message(STATUS "Could not find HDF5, fallback to NO_MODULE mode.")
     find_package(HDF5 NO_MODULE NAMES hdf5 COMPONENTS C shared)
@@ -87,6 +97,7 @@ include_directories(
   ${PDC_INCLUDES_BUILD_TIME}
   ${PROJECT_BINARY_DIR}
   ${PDC_SOURCE_DIR}
+  ${PDC_SOURCE_DIR}/src/server/include
   ${PDC_SOURCE_DIR}/src/client_api/include
   $ENV{HOME}/Sandbox/c-blosc/blosc
   $ENV{HOME}/include
@@ -98,16 +109,40 @@ set(PROGRAMS
   pdc_import
   pdc_export
   pdc_ls
-  pdc_import_eqsim
-  pdc_access_eqsim
-  pdc_query_eqsim
-  hdf5_access_eqsim
   )
+
+# eqsim tools call H5Pset_fapl_mpio / H5Pset_dxpl_mpio (parallel HDF5 only).
+# FindHDF5 MODULE sets HDF5_IS_PARALLEL; if unset (NO_MODULE path), skip eqsim.
+if(HDF5_IS_PARALLEL)
+  list(APPEND PROGRAMS
+    pdc_import_eqsim
+    pdc_access_eqsim
+    pdc_query_eqsim
+    hdf5_access_eqsim
+  )
+  message(STATUS "Parallel HDF5 detected; building eqsim tools")
+else()
+  message(STATUS "Parallel HDF5 not detected; skipping eqsim tools")
+endif()
+
+add_library(pdc_offline_checkpoint STATIC pdc_offline_checkpoint.c)
+target_include_directories(pdc_offline_checkpoint PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${PDC_INCLUDES_BUILD_TIME}
+  ${PROJECT_BINARY_DIR}
+  ${PDC_SOURCE_DIR}
+  ${PDC_SOURCE_DIR}/src/server/include
+)
+target_link_libraries(pdc_offline_checkpoint PUBLIC pdc)
 
 foreach(program ${PROGRAMS})
   add_executable(${program} ${program}.c)
   target_link_libraries(${program} pdc ${TOOLS_EXT_LIB})
 endforeach(program)
+
+# Link offline BULKI checkpoint reader into tools that consume metadata checkpoints.
+target_link_libraries(pdc_ls pdc_offline_checkpoint)
+target_link_libraries(pdc_export pdc_offline_checkpoint)
 
 
 add_executable(metadata_json_loader 
