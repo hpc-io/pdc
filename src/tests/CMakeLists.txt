@@ -220,6 +220,8 @@ set(SCRIPTS
   run_checkpoint_restart_test.sh
   run_checkpoint_restart_test_with_prog_param.sh
   run_checkpoint_restart_mpi_test_with_prog_param.sh
+  run_checkpoint_then_tool_test.sh
+  pdc_ls_checkpoint_verify.sh
 )
 
 foreach(script ${SCRIPTS})
@@ -322,6 +324,7 @@ add_test(NAME read_obj_int16   WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTOR
 add_test(NAME read_obj_int8    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./read_obj o 1 int8)
 add_test(NAME vpicio_bdcats_transfer_request    WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_multiple_test.sh ./vpicio ./bdcats)
 add_test(NAME kvtag_checkpoint_restart          WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_restart_test_with_prog_param.sh "./kvtag_add_scale 1000 100" "./kvtag_get_verify_scale 1000 100")
+add_test(NAME pdc_ls_checkpoint                 WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_checkpoint_then_tool_test.sh "./obj_put_data" "./pdc_ls_checkpoint_verify.sh")
 
 
 set_tests_properties(pdc_init           PROPERTIES LABELS serial)
@@ -395,6 +398,7 @@ set_tests_properties(read_obj_int16    PROPERTIES LABELS serial)
 set_tests_properties(read_obj_int8     PROPERTIES LABELS serial)
 set_tests_properties(vpicio_bdcats_transfer_request      PROPERTIES LABELS serial)
 set_tests_properties(kvtag_checkpoint_restart      PROPERTIES LABELS serial)
+set_tests_properties(pdc_ls_checkpoint             PROPERTIES LABELS serial)
 
 if(BUILD_MPI_TESTING)
     add_test(NAME read_obj_shared_int WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND mpi_test.sh ./read_obj_shared ${MPI_RUN_CMD} 4 6 o 1 int)
