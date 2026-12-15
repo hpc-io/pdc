@@ -62,14 +62,10 @@ join_checkpoint_path(const char *dir, const char *subdir, const char *fname)
     if (path == NULL)
         return NULL;
 
-    strcpy(path, dir);
-    if (need_slash)
-        strcat(path, "/");
-    if (subdir) {
-        strcat(path, subdir);
-        strcat(path, "/");
-    }
-    strcat(path, fname);
+    if (subdir)
+        snprintf(path, total, "%s%s%s/%s", dir, need_slash ? "/" : "", subdir, fname);
+    else
+        snprintf(path, total, "%s%s%s", dir, need_slash ? "/" : "", fname);
     return path;
 }
 
@@ -121,9 +117,10 @@ PDC_offline_checkpoint_discover(const char *path)
         closedir(d);
     }
     else if (path_is_regular_file(path)) {
-        char *full_path = (char *)malloc(strlen(path) + 1);
+        size_t path_len  = strlen(path) + 1;
+        char * full_path = (char *)malloc(path_len);
         if (full_path) {
-            strcpy(full_path, path);
+            memcpy(full_path, path, path_len);
             append_file_node(&head, &tail, full_path);
         }
     }
