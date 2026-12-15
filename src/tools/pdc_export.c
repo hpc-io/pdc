@@ -124,8 +124,10 @@ pdc_export_checkpoint(FileNameNode *file_name_node, int argc, char *argv[])
 
     memset(&stats, 0, sizeof(stats));
     while (cur_file_node != NULL) {
+        char tbuf[26];
         stat(cur_file_node->file_name, &attr);
-        LOG_INFO("[INFO] File [%s] last modified at: %s", cur_file_node->file_name, ctime(&attr.st_mtime));
+        ctime_r(&attr.st_mtime, tbuf);
+        LOG_INFO("[INFO] File [%s] last modified at: %s", cur_file_node->file_name, tbuf);
         cur_file_node = cur_file_node->next;
     }
 
