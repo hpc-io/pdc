@@ -5052,6 +5052,7 @@ PDC_Client_get_container_entries(pdcid_t local_cont_id, int *n, uint64_t **entry
     *entry_ids   = NULL;
     *entry_types = NULL;
     memset(&args, 0, sizeof(args));
+    args.ret = FAIL; // stays FAIL if the callback cannot decode the response
 
     // local_cont_id is normally a locally-registered handle (from
     // PDCcont_create()/PDCcont_open()/...), but it may also be a raw meta id
@@ -5076,11 +5077,14 @@ PDC_Client_get_container_entries(pdcid_t local_cont_id, int *n, uint64_t **entry
 
     in.cont_id = cont_meta_id;
 
-    hg_ret = HG_Forward(rpc_handle, cont_get_entries_rpc_cb, &args, &in);
-    if (hg_ret != HG_SUCCESS)
-        PGOTO_ERROR(FAIL, "Could not forward call");
-
+    // Arm before forwarding: the transfer progress thread may run the callback
+    // before HG_Forward() returns (see PDC_Client_transfer_request_wait_all).
     hg_atomic_set32(&atomic_work_todo_g, 1);
+    hg_ret = HG_Forward(rpc_handle, cont_get_entries_rpc_cb, &args, &in);
+    if (hg_ret != HG_SUCCESS) {
+        hg_atomic_set32(&atomic_work_todo_g, 0);
+        PGOTO_ERROR(FAIL, "Could not forward call");
+    }
     PDC_Client_check_response(&send_context_g);
 
     if (args.ret != SUCCEED)
@@ -5152,6 +5156,7 @@ PDC_Client_get_container_name(uint64_t cont_meta_id, char **cont_name)
 
     *cont_name = NULL;
     memset(&args, 0, sizeof(args));
+    args.ret = FAIL; // stays FAIL if the callback cannot decode the response
 
     server_id = PDC_get_server_by_obj_id(cont_meta_id, pdc_server_num_g);
     debug_server_id_count[server_id]++;
@@ -5166,11 +5171,14 @@ PDC_Client_get_container_name(uint64_t cont_meta_id, char **cont_name)
 
     in.cont_id = cont_meta_id;
 
-    hg_ret = HG_Forward(rpc_handle, cont_get_name_rpc_cb, &args, &in);
-    if (hg_ret != HG_SUCCESS)
-        PGOTO_ERROR(FAIL, "Could not forward call");
-
+    // Arm before forwarding: the transfer progress thread may run the callback
+    // before HG_Forward() returns (see PDC_Client_transfer_request_wait_all).
     hg_atomic_set32(&atomic_work_todo_g, 1);
+    hg_ret = HG_Forward(rpc_handle, cont_get_name_rpc_cb, &args, &in);
+    if (hg_ret != HG_SUCCESS) {
+        hg_atomic_set32(&atomic_work_todo_g, 0);
+        PGOTO_ERROR(FAIL, "Could not forward call");
+    }
     PDC_Client_check_response(&send_context_g);
 
     if (args.ret != SUCCEED)
@@ -5310,12 +5318,18 @@ PDC_Client_query_container_name(const char *cont_name, uint64_t *cont_meta_id)
             PGOTO_ERROR(FAIL, "Could not create handle");
 
         lookup_args.cont_id = 0;
-        hg_ret              = HG_Forward(container_query_handle, container_query_rpc_cb, &lookup_args, &in);
-        if (hg_ret != HG_SUCCESS)
+
+        // Arm before forwarding: the transfer progress thread may run the
+        // callback before HG_Forward() returns (see
+        // PDC_Client_transfer_request_wait_all).
+        hg_atomic_set32(&atomic_work_todo_g, 1);
+        hg_ret = HG_Forward(container_query_handle, container_query_rpc_cb, &lookup_args, &in);
+        if (hg_ret != HG_SUCCESS) {
+            hg_atomic_set32(&atomic_work_todo_g, 0);
             PGOTO_ERROR(FAIL, "Could not start HG_Forward()");
+        }
 
         // Wait for response from server
-        hg_atomic_set32(&atomic_work_todo_g, 1);
         PDC_Client_check_response(&send_context_g);
 
         HG_Destroy(container_query_handle);
