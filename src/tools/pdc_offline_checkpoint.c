@@ -488,7 +488,12 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
                             int               key_len;
                             uint32_t          kv_size;
 
-                            kvtag_list        = (pdc_kvtag_list_t *)calloc(1, sizeof(pdc_kvtag_list_t));
+                            kvtag_list = (pdc_kvtag_list_t *)calloc(1, sizeof(pdc_kvtag_list_t));
+                            if (kvtag_list == NULL) {
+                                free(metadata);
+                                BULKI_free(checkpoint_bulki, 1);
+                                return FAIL;
+                            }
                             kvtag_list->kvtag = (pdc_kvtag_t *)malloc(sizeof(pdc_kvtag_t));
                             if (kvtag_list->kvtag == NULL) {
                                 free(kvtag_list);
