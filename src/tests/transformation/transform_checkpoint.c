@@ -88,7 +88,7 @@ main(int argc, char **argv)
 {
     pdcid_t  pdc, cont_prop, cont, obj_prop, obj, new_obj;
     uint64_t dims[1] = {REGION_LEN * NUM_REGIONS};
-    int *    buf = NULL;
+    int *    buf     = NULL;
     int      is_write;
     int      ret_value = TSUCCEED;
     char     graph[1024], new_name[64];
