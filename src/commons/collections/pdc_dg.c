@@ -17,19 +17,35 @@ resize_dg(pdc_dg_t *dg, uint32_t new_vertex_count, uint32_t new_edge_count)
     if (dg->vertex_capacity == 0)
         dg->vertex_capacity = 1;
     if (dg->vertex_capacity < new_vertex_count) {
-        while (dg->vertex_capacity < new_vertex_count)
-            dg->vertex_capacity *= 2;
+        uint32_t new_capacity = dg->vertex_capacity;
+        while (new_capacity < new_vertex_count)
+            new_capacity *= 2;
 
-        dg->vertices =
-            (pdc_dg_vertex_t **)realloc(dg->vertices, sizeof(pdc_dg_vertex_t *) * dg->vertex_capacity);
+        pdc_dg_vertex_t **new_vertices =
+            (pdc_dg_vertex_t **)realloc(dg->vertices, sizeof(pdc_dg_vertex_t *) * new_capacity);
+        if (new_vertices == NULL) {
+            ret_value = false;
+            goto done;
+        }
+        dg->vertices        = new_vertices;
+        dg->vertex_capacity = new_capacity;
     }
     // Resize edges if needed
     if (dg->edge_capacity == 0)
         dg->edge_capacity = 1;
     if (dg->edge_capacity < new_edge_count) {
-        while (dg->edge_capacity < new_edge_count)
-            dg->edge_capacity *= 2;
-        dg->edges = (pdc_dg_edge_t **)realloc(dg->edges, sizeof(pdc_dg_edge_t *) * dg->edge_capacity);
+        uint32_t new_capacity = dg->edge_capacity;
+        while (new_capacity < new_edge_count)
+            new_capacity *= 2;
+
+        pdc_dg_edge_t **new_edges =
+            (pdc_dg_edge_t **)realloc(dg->edges, sizeof(pdc_dg_edge_t *) * new_capacity);
+        if (new_edges == NULL) {
+            ret_value = false;
+            goto done;
+        }
+        dg->edges         = new_edges;
+        dg->edge_capacity = new_capacity;
     }
 
 done:
@@ -49,11 +65,23 @@ PDCdg_create(void *data, bool (*vertices_are_equal)(void *v1_data, void *v2_data
     }
 
     ret_value = (pdc_dg_t *)calloc(1, sizeof(pdc_dg_t));
+    if (ret_value == NULL) {
+        printf("Failed to allocate dg\n");
+        goto done;
+    }
 
     ret_value->vertex_capacity = PDC_DG_INIT_VERTEX_CAPACITY;
     ret_value->edge_capacity   = PDC_DG_INIT_EDGE_CAPACITY;
     ret_value->vertices = (pdc_dg_vertex_t **)calloc(ret_value->vertex_capacity, sizeof(pdc_dg_vertex_t *));
     ret_value->edges    = (pdc_dg_edge_t **)calloc(ret_value->edge_capacity, sizeof(pdc_dg_edge_t *));
+    if (ret_value->vertices == NULL || ret_value->edges == NULL) {
+        printf("Failed to allocate dg vertices or edges\n");
+        free(ret_value->vertices);
+        free(ret_value->edges);
+        free(ret_value);
+        ret_value = NULL;
+        goto done;
+    }
 
     ret_value->vertex_count = 0;
     ret_value->edge_count   = 0;
@@ -134,10 +162,17 @@ PDCdg_add_vertex(pdc_dg_t *dg, void *data)
         goto done;
     }
 
-    ret_value                          = dg->vertex_count;
-    dg->vertices[ret_value]            = (pdc_dg_vertex_t *)calloc(1, sizeof(pdc_dg_vertex_t));
-    dg->vertices[ret_value]->data      = data;
-    dg->vertices[ret_value]->vertex_id = ret_value;
+    pdc_dg_vertex_t *vertex = (pdc_dg_vertex_t *)calloc(1, sizeof(pdc_dg_vertex_t));
+    if (vertex == NULL) {
+        printf("Failed to allocate vertex\n");
+        ret_value = PDC_DG_INVALID_VERTEX;
+        goto done;
+    }
+
+    ret_value               = dg->vertex_count;
+    vertex->data            = data;
+    vertex->vertex_id       = ret_value;
+    dg->vertices[ret_value] = vertex;
 
     dg->vertex_count++;
 
@@ -181,13 +216,18 @@ PDCdg_add_edge(pdc_dg_t *dg, void *v1_data, void *v2_data, void *edge_data)
         return PDC_DG_INVALID_EDGE;
     }
 
-    ret_value                     = dg->edge_count;
-    dg->edges[ret_value]          = (pdc_dg_edge_t *)calloc(1, sizeof(pdc_dg_edge_t));
-    dg->edges[ret_value]->data    = edge_data;
-    dg->edges[ret_value]->edge_id = ret_value;
+    pdc_dg_edge_t *edge = (pdc_dg_edge_t *)calloc(1, sizeof(pdc_dg_edge_t));
+    if (edge == NULL) {
+        printf("Failed to allocate edge\n");
+        return PDC_DG_INVALID_EDGE;
+    }
 
-    dg->edges[ret_value]->v1_id = v1_id;
-    dg->edges[ret_value]->v2_id = v2_id;
+    ret_value            = dg->edge_count;
+    edge->data           = edge_data;
+    edge->edge_id        = ret_value;
+    edge->v1_id          = v1_id;
+    edge->v2_id          = v2_id;
+    dg->edges[ret_value] = edge;
 
     dg->edge_count++;
 

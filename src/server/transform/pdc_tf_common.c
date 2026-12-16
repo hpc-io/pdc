@@ -407,9 +407,11 @@ PDCtf_dg_json_create_common(char *filepath)
     if ((lib_path = get_json_string(json_obj, "lib_path", false)) != NULL)
         LOG_DEBUG("Library path: %s\n", lib_path);
 
-    ret_value         = PDCdg_create(graph_free, vertices_are_equal, NULL, edge_free, vertex_free);
-    dg_cpy            = ret_value;
-    (ret_value)->data = strdup(filepath);
+    ret_value = PDCdg_create(graph_free, vertices_are_equal, NULL, edge_free, vertex_free);
+    if (ret_value == NULL)
+        PGOTO_ERROR(NULL, "Failed to create directed graph");
+    dg_cpy          = ret_value;
+    ret_value->data = strdup(filepath);
 
     cJSON *states    = get_json_array(json_obj, "states");
     cJSON *functions = get_json_array(json_obj, "functions");

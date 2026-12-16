@@ -88,7 +88,7 @@ main(int argc, char **argv)
 {
     pdcid_t  pdc, cont_prop, cont, obj_prop, obj, new_obj;
     uint64_t dims[1] = {REGION_LEN * NUM_REGIONS};
-    int      buf[REGION_LEN];
+    int *    buf = NULL;
     int      is_write;
     int      ret_value = TSUCCEED;
     char     graph[1024], new_name[64];
@@ -100,6 +100,10 @@ main(int argc, char **argv)
     is_write = argc == 3 && strcmp(argv[1], "write") == 0;
     if (!is_write && !(argc == 2 && strcmp(argv[1], "read") == 0))
         TGOTO_ERROR(TFAIL, "Usage: %s write <graph> | read", argv[0]);
+
+    // On the heap: PDCregion_transfer_create keeps a pointer to it
+    TASSERT((buf = (int *)malloc(sizeof(int) * REGION_LEN)) != NULL, "Buffer allocation succeeded",
+            "Buffer allocation failed");
 
     TASSERT((pdc = PDCinit("pdc")) != 0, "Call to PDCinit succeeded", "Call to PDCinit failed");
     TASSERT((obj_prop = PDCprop_create(PDC_OBJ_CREATE, pdc)) != 0, "Call to PDCprop_create succeeded",
@@ -161,6 +165,7 @@ main(int argc, char **argv)
     TASSERT(PDCclose(pdc) >= 0, "Call to PDCclose succeeded", "Call to PDCclose failed");
 
 done:
+    free(buf);
 #ifdef ENABLE_MPI
     MPI_Finalize();
 #endif
