@@ -753,13 +753,15 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/server)
 #-----------------------------------------------------------------------------
 option(BUILD_TESTING "Build testing." OFF)
 option(BUILD_MPI_TESTING "Build MPI testing." OFF)
+# Declared before src/tests, which registers tests for the tools
+option(BUILD_TOOLS "Build Tools." ON)
+
 if(NOT PDC_EXTERNALLY_CONFIGURED AND BUILD_TESTING)
   enable_testing()
   include(CTest)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/tests)
 endif()
 
-option(BUILD_TOOLS "Build Tools." ON)
 if(BUILD_TOOLS)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src/tools)
 endif()
