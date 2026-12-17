@@ -36,6 +36,9 @@ typedef struct pdc_tf_obj_id_to_dg_t {
  * NOTE: This does not set the actual reigon size because that should be
  *       set after the transformations have been run when writing to the data server
  *       and before transformations have been run when reading from the data server
+ *
+ * cur_state is the state of the region on storage. NULL keeps the state of a region
+ * that is already mapped, and means client_state for a new one.
  */
 perr_t PDCtf_store_json_mapping(pdcid_t obj_id, char *json_filepath, char *cur_state, char *client_state,
                                 char *store_state, uint64_t *offset, uint64_t *size, uint8_t ndim,

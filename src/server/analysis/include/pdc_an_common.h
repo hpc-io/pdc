@@ -70,11 +70,9 @@ typedef struct pdc_an_obj_t {
  * not just the one region this particular RPC happens to touch. The
  * server-side registration is idempotent (PDCan_store_attach_mapping), so
  * resending the same bindings on every subsequent I/O is harmless. */
-#define PDC_AN_PKG_MAX_STATES 16
-
 typedef struct pdc_an_pkg_entry_t {
     uint32_t    pdc_var_type;
-    hg_string_t state_name; /* NULL = unused slot */
+    hg_string_t state_name;
     uint8_t     ndim;
     uint64_t    offset[DIM_MAX];
     uint64_t    size[DIM_MAX];
@@ -90,12 +88,13 @@ typedef struct pdc_an_pkg_entry_t {
  * Strings needed by the server to register every region-analysis binding
  * (and, optionally, composed PDC TF bindings) for one graph, piggybacked
  * on a transfer_request_in_t. json_filepath is shared by all entries (one
- * graph per RPC); entries beyond num_entries are unused.
+ * graph per RPC). Only num_entries entries are sent; the receiver's array is
+ * allocated when decoding and released by HG_Free_input.
  */
 typedef struct pdc_an_pkg_t {
-    hg_string_t        json_filepath; /* NULL/empty = no analysis graph attached to this RPC's region */
-    uint32_t           num_entries;
-    pdc_an_pkg_entry_t entries[PDC_AN_PKG_MAX_STATES];
+    hg_string_t         json_filepath; /* NULL/empty = no analysis graph attached to this RPC's region */
+    uint32_t            num_entries;
+    pdc_an_pkg_entry_t *entries;
 } pdc_an_pkg_t;
 
 /**

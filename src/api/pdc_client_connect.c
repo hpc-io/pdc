@@ -3399,6 +3399,7 @@ PDC_Client_transfer_request(hg_bulk_t *bulk_handle, void *buf, pdcid_t obj_id, u
     char                              cur_time[64];
     pdc_tf_region_mapping_t *         region_mapping    = NULL;
     pdc_an_region_mapping_t *         an_region_mapping = NULL;
+    pdc_an_pkg_entry_t *              an_entries        = NULL;
 
     FUNC_ENTER(NULL);
 #ifdef PDC_TIMING
@@ -3508,11 +3509,15 @@ PDC_Client_transfer_request(hg_bulk_t *bulk_handle, void *buf, pdcid_t obj_id, u
         else
             in.an_pkg.json_filepath = (hg_string_t)an_dg->data;
 
+        size_t num_an_maps = an_maps != NULL ? pdc_vector_size(an_maps) : 0;
+        if (num_an_maps > 0)
+            an_entries = (pdc_an_pkg_entry_t *)PDC_calloc(num_an_maps, sizeof(pdc_an_pkg_entry_t));
+
         uint32_t             n       = 0;
         PDC_VECTOR_ITERATOR *an_iter = an_maps != NULL ? pdc_vector_iterator_new(an_maps) : NULL;
-        while (an_iter != NULL && pdc_vector_iterator_has_next(an_iter) && n < PDC_AN_PKG_MAX_STATES) {
+        while (an_iter != NULL && pdc_vector_iterator_has_next(an_iter) && n < num_an_maps) {
             pdc_an_region_mapping_t *m = (pdc_an_region_mapping_t *)pdc_vector_iterator_next(an_iter);
-            pdc_an_pkg_entry_t *     e = &in.an_pkg.entries[n];
+            pdc_an_pkg_entry_t *     e = &an_entries[n];
 
             e->pdc_var_type = (uint32_t)m->pdc_var_type;
             e->state_name   = (hg_string_t)m->region_state.state_name;
@@ -3529,6 +3534,7 @@ PDC_Client_transfer_request(hg_bulk_t *bulk_handle, void *buf, pdcid_t obj_id, u
         }
         if (an_iter != NULL)
             pdc_vector_iterator_destroy(an_iter);
+        in.an_pkg.entries     = an_entries;
         in.an_pkg.num_entries = n;
     }
 
@@ -3583,6 +3589,7 @@ PDC_Client_transfer_request(hg_bulk_t *bulk_handle, void *buf, pdcid_t obj_id, u
 
     HG_Destroy(client_send_transfer_request_handle);
 done:
+    an_entries = (pdc_an_pkg_entry_t *)PDC_free(an_entries);
     FUNC_LEAVE(ret_value);
 }
 

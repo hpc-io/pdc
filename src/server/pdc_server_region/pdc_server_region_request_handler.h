@@ -803,7 +803,10 @@ HG_TEST_RPC_CB(transfer_request, handle)
                     PGOTO_ERROR(HG_OTHER_ERROR, "Failed to PDCan_store_attach_mapping\n");
                 }
                 if (an_e->tf_json_filepath != NULL && strlen(an_e->tf_json_filepath) > 0) {
-                    if (PDCtf_store_json_mapping(an_e->obj_id, an_e->tf_json_filepath, an_e->tf_client_state,
+                    /* Every binding of the graph is sent with every write, so most of these regions are
+                     * not the one being written and may already be stored transformed: pass no cur_state
+                     * to keep the one they have. */
+                    if (PDCtf_store_json_mapping(an_e->obj_id, an_e->tf_json_filepath, NULL,
                                                  an_e->tf_client_state, an_e->tf_store_state, an_e->offset,
                                                  an_e->size, an_e->ndim, an_e->pdc_var_type) != SUCCEED) {
                         PGOTO_ERROR(HG_OTHER_ERROR,

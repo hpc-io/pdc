@@ -101,7 +101,7 @@ PDCan_add_client_dg_mapping(pdcid_t dg_id, pdc_an_region_mapping_t *mapping)
         pdc_vector_add(an_client_dg_registry_g, entry);
     }
 
-    /* A later attach for a state_name already recorded under this dg_id
+    /* A later attach for a state_name and region already recorded under this dg_id
      * supersedes the earlier one (e.g. a multi-timestep workload
      * re-attaching "vx" to a fresh per-timestep object under the same,
      * reused dg_id) -- each timestep's object is its own distinct object,
@@ -111,11 +111,15 @@ PDCan_add_client_dg_mapping(pdcid_t dg_id, pdc_an_region_mapping_t *mapping)
      * I/O. Since dg_id is typically created once and reused across every
      * timestep of a run, without this the per-dg_id list here would grow
      * without bound and the piggyback below would carry every past
-     * timestep's bindings forever. */
+     * timestep's bindings forever. The same state attached to a different
+     * region is a separate binding, as on the server. */
     size_t n = pdc_vector_size(mappings);
     for (size_t i = 0; i < n; i++) {
         pdc_an_region_mapping_t *existing = (pdc_an_region_mapping_t *)pdc_vector_get(mappings, i);
-        if (existing == NULL || strcmp(existing->region_state.state_name, mapping->region_state.state_name))
+        if (existing == NULL || strcmp(existing->region_state.state_name, mapping->region_state.state_name) ||
+            existing->ndim != mapping->ndim ||
+            memcmp(existing->offset, mapping->offset, mapping->ndim * sizeof(uint64_t)) ||
+            memcmp(existing->size, mapping->size, mapping->ndim * sizeof(uint64_t)))
             continue;
         an_region_mapping_copy_into(existing, mapping);
         return SUCCEED;

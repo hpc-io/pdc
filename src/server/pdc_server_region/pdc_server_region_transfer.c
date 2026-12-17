@@ -708,8 +708,11 @@ PDC_Server_data_io_region_per_file_transformations(uint64_t obj_id, int obj_ndim
                               region_mapping->actual_region.pdc_var_type, region_mapping->actual_region.size);
     }
 
+    // cur_state describes the bytes on storage. The buffer of a write is always in client_state.
+    char *input_state = region_mapping->region_state.cur_state;
     char *desired_state;
     if (is_write) {
+        input_state   = region_mapping->region_state.client_state;
         desired_state = region_mapping->region_state.store_state;
     }
     else {
@@ -738,7 +741,7 @@ PDC_Server_data_io_region_per_file_transformations(uint64_t obj_id, int obj_ndim
     if (PDC_get_rank() == 0)
         LOG_INFO("Executing graph with json filepath %s\n", dg->data);
     // We can now execute the directed graph
-    if (strcmp(region_mapping->region_state.cur_state, desired_state) == 0) {
+    if (strcmp(input_state, desired_state) == 0) {
         LOG_WARNING("Current state was equal to desired state\n");
         *ran_transformation = true;
         /* No transform ran, so output_region (only set by PDCtf_exec_graph
@@ -753,9 +756,8 @@ PDC_Server_data_io_region_per_file_transformations(uint64_t obj_id, int obj_ndim
             memcpy(cpy_buf, buf, PDCtf_get_pdc_region_t_bytes(input_region));
         PGOTO_DONE(SUCCEED);
     }
-    else if (PDCtf_exec_graph(dg, flat_conceptual_offset, region_mapping->region_state.cur_state,
-                              desired_state, input_region, &output_region, &buf, is_write,
-                              PDC_TF_SCHED_STATIC) != SUCCEED) {
+    else if (PDCtf_exec_graph(dg, flat_conceptual_offset, input_state, desired_state, input_region,
+                              &output_region, &buf, is_write, PDC_TF_SCHED_STATIC) != SUCCEED) {
         PGOTO_ERROR(FAIL, "Error with PDCtf_exec_graph");
     }
 
@@ -904,13 +906,11 @@ PDC_Server_transfer_request_io(uint64_t obj_id, int obj_ndim, const uint64_t *ob
         if (my_rank == 0)
             LOG_DEBUG("Ran %s storage strategy STORE_FLATTENED_REGION_PER_FILE_TRANSFORMATION\n",
                       (is_write) ? "write" : "read");
-        PGOTO_DONE(SUCCEED);
     }
-
     /**
      * Switch between storage strategies and hand off to correct handler
      */
-    if (storage_strategy_g == STORE_REGION_BY_REGION_SINGLE_FILE || obj_ndim == 0) {
+    else if (storage_strategy_g == STORE_REGION_BY_REGION_SINGLE_FILE || obj_ndim == 0) {
         if (my_rank == 0)
             LOG_DEBUG("Running %s storage strategy STORE_REGION_BY_REGION_SINGLE_FILE\n",
                       (is_write) ? "write" : "read");
@@ -940,7 +940,7 @@ PDC_Server_transfer_request_io(uint64_t obj_id, int obj_ndim, const uint64_t *ob
     else
         PGOTO_ERROR(FAIL, "Invalid storage strategy");
 
-    // A successful write to a region bound as an analysis input may make a
+    // A successful write, transformed or not, to a region bound as an analysis input may make a
     // transformation's inputs all available for the first time -- check and
     // eagerly compute+persist its outputs now rather than waiting for a
     // later read. No-op for any object/region that isn't a bound analysis

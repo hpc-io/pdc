@@ -2445,6 +2445,114 @@ hg_proc_buf_map_out_t(hg_proc_t proc, void *data)
     FUNC_LEAVE(ret);
 }
 
+/* Define hg_proc_pdc_an_pkg_entry_t */
+static HG_INLINE hg_return_t
+hg_proc_pdc_an_pkg_entry_t(hg_proc_t proc, void *data)
+{
+    FUNC_ENTER(NULL);
+
+    hg_return_t         ret;
+    pdc_an_pkg_entry_t *an_e = (pdc_an_pkg_entry_t *)data;
+
+    ret = hg_proc_uint32_t(proc, &an_e->pdc_var_type);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_hg_string_t(proc, &an_e->state_name);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_uint8_t(proc, &an_e->ndim);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    for (int d = 0; d < DIM_MAX; d++) {
+        ret = hg_proc_uint64_t(proc, &an_e->offset[d]);
+        if (ret != HG_SUCCESS) {
+            FUNC_LEAVE(ret);
+        }
+        ret = hg_proc_uint64_t(proc, &an_e->size[d]);
+        if (ret != HG_SUCCESS) {
+            FUNC_LEAVE(ret);
+        }
+    }
+    ret = hg_proc_uint64_t(proc, &an_e->obj_id);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_int32_t(proc, &an_e->obj_ndim);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    for (int d = 0; d < DIM_MAX; d++) {
+        ret = hg_proc_uint64_t(proc, &an_e->obj_dims[d]);
+        if (ret != HG_SUCCESS) {
+            FUNC_LEAVE(ret);
+        }
+    }
+    ret = hg_proc_hg_string_t(proc, &an_e->tf_json_filepath);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_hg_string_t(proc, &an_e->tf_client_state);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_hg_string_t(proc, &an_e->tf_store_state);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+
+    FUNC_LEAVE(ret);
+}
+
+/* Define hg_proc_pdc_an_pkg_t */
+static HG_INLINE hg_return_t
+hg_proc_pdc_an_pkg_t(hg_proc_t proc, void *data)
+{
+    FUNC_ENTER(NULL);
+
+    hg_return_t   ret;
+    pdc_an_pkg_t *struct_data = (pdc_an_pkg_t *)data;
+
+    ret = hg_proc_hg_string_t(proc, &struct_data->json_filepath);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    ret = hg_proc_uint32_t(proc, &struct_data->num_entries);
+    if (ret != HG_SUCCESS) {
+        FUNC_LEAVE(ret);
+    }
+    if (hg_proc_get_op(proc) == HG_DECODE) {
+        struct_data->entries = NULL;
+        // Every entry takes more than one byte, so a larger count can only be a corrupt message
+        if (struct_data->num_entries > hg_proc_get_size_left(proc)) {
+            struct_data->num_entries = 0;
+            FUNC_LEAVE(HG_OVERFLOW);
+        }
+        if (struct_data->num_entries > 0) {
+            struct_data->entries =
+                (pdc_an_pkg_entry_t *)calloc(struct_data->num_entries, sizeof(pdc_an_pkg_entry_t));
+            if (struct_data->entries == NULL) {
+                struct_data->num_entries = 0;
+                FUNC_LEAVE(HG_NOMEM);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < struct_data->num_entries; i++) {
+        ret = hg_proc_pdc_an_pkg_entry_t(proc, &struct_data->entries[i]);
+        if (ret != HG_SUCCESS) {
+            FUNC_LEAVE(ret);
+        }
+    }
+    if (hg_proc_get_op(proc) == HG_FREE) {
+        free(struct_data->entries);
+        struct_data->entries = NULL;
+    }
+
+    FUNC_LEAVE(ret);
+}
+
 static HG_INLINE hg_return_t
 hg_proc_transfer_request_in_t(hg_proc_t proc, void *data)
 {
@@ -2506,65 +2614,7 @@ hg_proc_transfer_request_in_t(hg_proc_t proc, void *data)
     if (ret != HG_SUCCESS) {
         FUNC_LEAVE(ret);
     }
-    ret = hg_proc_hg_string_t(proc, &struct_data->an_pkg.json_filepath);
-    if (ret != HG_SUCCESS) {
-        FUNC_LEAVE(ret);
-    }
-    ret = hg_proc_uint32_t(proc, &struct_data->an_pkg.num_entries);
-    if (ret != HG_SUCCESS) {
-        FUNC_LEAVE(ret);
-    }
-    for (int an_i = 0; an_i < PDC_AN_PKG_MAX_STATES; an_i++) {
-        pdc_an_pkg_entry_t *an_e = &struct_data->an_pkg.entries[an_i];
-        ret                      = hg_proc_uint32_t(proc, &an_e->pdc_var_type);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        ret = hg_proc_hg_string_t(proc, &an_e->state_name);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        ret = hg_proc_uint8_t(proc, &an_e->ndim);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        for (int d = 0; d < DIM_MAX; d++) {
-            ret = hg_proc_uint64_t(proc, &an_e->offset[d]);
-            if (ret != HG_SUCCESS) {
-                FUNC_LEAVE(ret);
-            }
-            ret = hg_proc_uint64_t(proc, &an_e->size[d]);
-            if (ret != HG_SUCCESS) {
-                FUNC_LEAVE(ret);
-            }
-        }
-        ret = hg_proc_uint64_t(proc, &an_e->obj_id);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        ret = hg_proc_int32_t(proc, &an_e->obj_ndim);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        for (int d = 0; d < DIM_MAX; d++) {
-            ret = hg_proc_uint64_t(proc, &an_e->obj_dims[d]);
-            if (ret != HG_SUCCESS) {
-                FUNC_LEAVE(ret);
-            }
-        }
-        ret = hg_proc_hg_string_t(proc, &an_e->tf_json_filepath);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        ret = hg_proc_hg_string_t(proc, &an_e->tf_client_state);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-        ret = hg_proc_hg_string_t(proc, &an_e->tf_store_state);
-        if (ret != HG_SUCCESS) {
-            FUNC_LEAVE(ret);
-        }
-    }
+    ret = hg_proc_pdc_an_pkg_t(proc, &struct_data->an_pkg);
 
     FUNC_LEAVE(ret);
 }

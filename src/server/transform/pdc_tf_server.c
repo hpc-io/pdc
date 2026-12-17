@@ -141,11 +141,13 @@ PDCtf_store_json_mapping(pdcid_t obj_id, char *json_filepath, char *cur_state, c
     // This mapping may be a reused one found above rather than the fresh PDC_calloc'd one, so free
     // any strings it already holds before overwriting them -- PDCtf_store_json_mapping is piggybacked
     // on every region-transfer RPC for an attached graph, not just the initial attach.
-    region_mapping->region_state.cur_state    = (char *)PDC_free(region_mapping->region_state.cur_state);
+    if (cur_state != NULL || region_mapping->region_state.cur_state == NULL) {
+        PDC_free(region_mapping->region_state.cur_state);
+        region_mapping->region_state.cur_state = strdup(cur_state != NULL ? cur_state : client_state);
+    }
     region_mapping->region_state.client_state = (char *)PDC_free(region_mapping->region_state.client_state);
     region_mapping->region_state.store_state  = (char *)PDC_free(region_mapping->region_state.store_state);
 
-    region_mapping->region_state.cur_state    = strdup(cur_state);
     region_mapping->region_state.client_state = strdup(client_state);
     region_mapping->region_state.store_state  = strdup(store_state);
     region_mapping->region_state.dg_id        = cur_graph;

@@ -308,6 +308,10 @@ All functions are declared in ``pdc_an.h`` (included by ``pdc.h``).
    binding, and the binding is delivered to the server piggybacked on the next
    region transfer that touches a matching object region (no extra RPC).
 
+   A state can be attached to any number of regions, each with its own binding.
+   Attaching it again to the same region (for example with the object of the
+   next timestep) replaces that region's binding.
+
    :param dg_id: Handle from :c:func:`PDCan_dg_json_create`.
    :param state_name: A state declared in the graph: a persistent state, or a
       view (transient output with a ``lazy`` trigger). Other transient states

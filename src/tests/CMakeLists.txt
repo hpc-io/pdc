@@ -120,6 +120,7 @@ set(PROGRAMS
   analysis/vector_magnitude_2d_test
   analysis/vector_magnitude_view_test
   analysis/vector_magnitude_compressed_test
+  analysis/vector_magnitude_eager_test
   analysis/vector_magnitude_gpu_test
   analysis/bench_magnitude
   analysis/bench_write_components
@@ -394,8 +395,11 @@ add_test(NAME region_transfer_write_read WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPU
 #     multi_region_transform, transform_checkpoint_restart_encrypted
 #   compression_transform_gpu                 zfp_gpu.json               ZFP + CUDA
 #   vector_magnitude_test, _2d_test,          an_client/graphs/*.json    (built-in only)
-#     vector_magnitude_view_test
-#   vector_magnitude_compressed_test          vector_magnitude + zfp     ZFP
+#     vector_magnitude_view_test,
+#     vector_magnitude_two_regions,
+#     vector_magnitude_many_regions
+#   vector_magnitude_compressed_test,         vector_magnitude + zfp     ZFP
+#     vector_magnitude_compressed_inputs
 #   cuda_smoke_test, vector_magnitude_gpu_test                           CUDA
 # ---------------------------------------------------------------------------
 set(PDC_TF_SKIPPED_TESTS "")
@@ -423,12 +427,14 @@ if(ZFP_ENABLED)
   # Region analysis whose inputs are also compressed
   add_test(NAME vector_magnitude_compressed_test WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_compressed_test)
   set_tests_properties(vector_magnitude_compressed_test PROPERTIES LABELS analysis)
+  add_test(NAME vector_magnitude_compressed_inputs WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_eager_test 1 compress)
+  set_tests_properties(vector_magnitude_compressed_inputs PROPERTIES LABELS "serial;analysis" FAIL_REGULAR_EXPRESSION "Server is not ready")
 else()
   list(APPEND PDC_TF_SKIPPED_TESTS
        compression_transform compression_transform_2D compression_transform_3D
        attach_obj_compression_transform all_compression_transform
        transform_checkpoint_restart pdc_ls_transform_checkpoint
-       vector_magnitude_compressed_test)
+       vector_magnitude_compressed_test vector_magnitude_compressed_inputs)
 endif()
 
 if(ZFP_ENABLED AND LIBSODIUM_ENABLED)
@@ -464,6 +470,10 @@ add_test(NAME vector_magnitude_test WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIR
 add_test(NAME vector_magnitude_2d_test WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_2d_test)
 add_test(NAME vector_magnitude_view_test WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_view_test)
 set_tests_properties(vector_magnitude_test vector_magnitude_2d_test vector_magnitude_view_test PROPERTIES LABELS analysis)
+# One state attached to several regions: 8 bindings, then 4 * 24 = 96
+add_test(NAME vector_magnitude_two_regions WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_eager_test 2)
+add_test(NAME vector_magnitude_many_regions WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} COMMAND run_test.sh ./vector_magnitude_eager_test 24)
+set_tests_properties(vector_magnitude_two_regions vector_magnitude_many_regions PROPERTIES LABELS "serial;analysis" FAIL_REGULAR_EXPRESSION "Server is not ready")
 
 if(CUDA_ENABLED)
   # No PDC server involved -- a pure CUDA runtime check, so run directly
