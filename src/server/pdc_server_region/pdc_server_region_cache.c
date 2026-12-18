@@ -822,7 +822,7 @@ PDC_region_cache_flush_by_pointer(uint64_t obj_id, pdc_obj_cache *obj_cache, int
 #ifdef PDC_TIMING
     double total_flush_time = MPI_Wtime() - start_time;
     pdc_server_timings->PDCcache_flush += total_flush_time;
-    if (server_rank == 0)
+    if (_pdc_server_rank_g == 0)
         LOG_INFO("Total PDC_region_cache_flush_by_pointer time: %.6f s\n", total_flush_time);
 #endif
 
