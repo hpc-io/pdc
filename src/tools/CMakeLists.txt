@@ -14,6 +14,11 @@ set(TOOLS_EXT_LIB "")
 # *************************************************
 # *  MERCURY
 # *************************************************
+if(NOT CMAKE_PREFIX_PATH)
+  set(CMAKE_PREFIX_PATH ${CMAKE_INSTALL_PREFIX})
+endif()
+# MERCURY
+set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} $ENV{MERCURY_DIR})
 find_package(MERCURY REQUIRED)
 if(MERCURY_FOUND)
   set(TOOLS_EXT_INCLUDE ${MERCURY_INCLUDE_DIRS}
@@ -21,6 +26,9 @@ if(MERCURY_FOUND)
     )
   set(TOOLS_EXT_LIB ${MERCURY_LIBRARIES} ${TOOLS_EXT_LIB})
 endif()
+include_directories(
+    ${TOOLS_EXT_INCLUDE}
+)
 
 # HDF5
 # Prefer serial HDF5: with CMAKE_C_COMPILER=mpicc, FindHDF5 may probe parallel
@@ -97,13 +105,29 @@ include_directories(
   ${PDC_INCLUDES_BUILD_TIME}
   ${PROJECT_BINARY_DIR}
   ${PDC_SOURCE_DIR}
+  ${PDC_SOURCE_DIR}/src/api/include
+  ${PDC_SOURCE_DIR}/src/commons/include
+  ${PDC_SOURCE_DIR}/src/commons/generic/include
+  ${PDC_SOURCE_DIR}/src/api/pdc_obj/include
+  ${PDC_SOURCE_DIR}/src/commons/logging/include
   ${PDC_SOURCE_DIR}/src/server/include
+  ${PDC_SOURCE_DIR}/src/commons/utils/include
+  ${PDC_SOURCE_DIR}/src/api/pdc_query/include
+  ${PDC_SOURCE_DIR}/src/api/pdc_tf/include
+  ${PDC_SOURCE_DIR}/src/server/transform/include
+  ${PDC_SOURCE_DIR}/src/server/pdc_server_region/include
+  ${PDC_SOURCE_DIR}/src/commons/collections/include
+  ${PDC_SOURCE_DIR}/src/commons/index/dart/include
+  ${PDC_SOURCE_DIR}/src/api/pdc_region/include
+  ${PDC_SOURCE_DIR}/src/commons/profiling/include
+  ${PDC_SOURCE_DIR}/src/commons/collections/libhl/include
+  ${PDC_SOURCE_DIR}/src/commons/file/include
+  ${PDC_SOURCE_DIR}/build
   ${PDC_SOURCE_DIR}/src/client_api/include
   $ENV{HOME}/Sandbox/c-blosc/blosc
   $ENV{HOME}/include
   ${TOOLS_EXT_INCLUDE}
 )
-
 
 set(PROGRAMS
   pdc_import
@@ -137,7 +161,7 @@ target_link_libraries(pdc_offline_checkpoint PUBLIC pdc)
 
 foreach(program ${PROGRAMS})
   add_executable(${program} ${program}.c)
-  target_link_libraries(${program} pdc ${TOOLS_EXT_LIB})
+  target_link_libraries(${program} pdc pdc_commons m ${TOOLS_EXT_LIB})
 endforeach(program)
 
 # Link offline BULKI checkpoint reader into tools that consume metadata checkpoints.

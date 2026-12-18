@@ -127,6 +127,60 @@ get_data_loc_type(int data_loc_type)
     }
 }
 
+static cJSON *
+uint64_array_json(const uint64_t *values, uint64_t count)
+{
+    cJSON *arr = cJSON_CreateArray();
+
+    for (uint64_t i = 0; i < count; i++)
+        cJSON_AddItemToArray(arr, cJSON_CreateNumber((double)values[i]));
+    return arr;
+}
+
+/* In-flight transformation graphs attached to an object, one entry per data server */
+static cJSON *
+transforms_json(const TransformNode *transform)
+{
+    cJSON *transforms = cJSON_CreateArray();
+
+    for (; transform != NULL; transform = transform->next) {
+        cJSON *entry   = cJSON_CreateObject();
+        cJSON *regions = cJSON_CreateArray();
+        cJSON *params  = cJSON_CreateArray();
+
+        for (const TransformRegionNode *r = transform->regions; r != NULL; r = r->next) {
+            cJSON *region = cJSON_CreateObject();
+            cJSON_AddStringToObject(region, "cur_state", r->cur_state);
+            cJSON_AddStringToObject(region, "client_state", r->client_state);
+            cJSON_AddStringToObject(region, "store_state", r->store_state);
+            cJSON_AddStringToObject(region, "data_type", get_data_type((int)r->conceptual_type));
+            cJSON_AddItemToObject(region, "offset",
+                                  uint64_array_json(r->conceptual_offset, r->conceptual_ndim));
+            cJSON_AddItemToObject(region, "size", uint64_array_json(r->conceptual_size, r->conceptual_ndim));
+            /* Shape of the transformed data in storage, unset until the region is first written */
+            if (r->actual_ndim > 0) {
+                cJSON_AddStringToObject(region, "stored_data_type", get_data_type((int)r->actual_type));
+                cJSON_AddItemToObject(region, "stored_size",
+                                      uint64_array_json(r->actual_size, r->actual_ndim));
+            }
+            cJSON_AddItemToArray(regions, region);
+        }
+        for (const TransformParamNode *p = transform->params; p != NULL; p = p->next) {
+            cJSON *param = cJSON_CreateObject();
+            cJSON_AddStringToObject(param, p->is_state ? "state" : "function", p->owner_name);
+            cJSON_AddNumberToObject(param, "flat_offset", (double)p->flat_conceptual_offset);
+            cJSON_AddNumberToObject(param, "num_bytes", (double)p->size);
+            cJSON_AddItemToArray(params, param);
+        }
+
+        cJSON_AddStringToObject(entry, "graph", transform->json_filepath);
+        cJSON_AddItemToObject(entry, "regions", regions);
+        cJSON_AddItemToObject(entry, "params", params);
+        cJSON_AddItemToArray(transforms, entry);
+    }
+    return transforms;
+}
+
 void
 pdc_ls(FileNameNode *file_name_node, int argc, char *argv[])
 {
@@ -346,6 +400,9 @@ pdc_ls(FileNameNode *file_name_node, int argc, char *argv[])
                 cur_r_node = cur_r_node->next;
             }
             cJSON_AddItemToObject(cur_obj_json, "region_list_info", region_arr_json);
+            if (cur_m_node->transform_list_head != NULL)
+                cJSON_AddItemToObject(cur_obj_json, "transformations",
+                                      transforms_json(cur_m_node->transform_list_head));
 
             cJSON_AddItemToArray(cont_id_json, cur_obj_json);
         }

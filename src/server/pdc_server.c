@@ -48,9 +48,7 @@
 #include "pdc_utlist.h"
 #include "pdc_hash_table.h"
 #include "pdc_interface.h"
-#include "pdc_analysis_pkg.h"
 #include "pdc_client_server_common.h"
-#include "pdc_transforms_common.h"
 #include "pdc_server.h"
 #include "pdc_server_metadata.h"
 #include "pdc_server_data.h"
@@ -59,6 +57,10 @@
 #include "pdc_server_region_transfer_metadata_query.h"
 #include "pdc_logger.h"
 #include "pdc_malloc.h"
+#include "pdc_tf_server.h"
+#include "pdc_tf_profiler.h"
+#include "pdc_an_server.h"
+#include "pdc_mercury_auth.h"
 
 #ifdef PDC_HAS_CRAY_DRC
 #include <rdmacred.h>
@@ -180,6 +182,20 @@ pdc_data_server_io_list_t *  pdc_data_server_read_list_head_g    = NULL;
 pdc_data_server_io_list_t *  pdc_data_server_write_list_head_g   = NULL;
 update_storage_meta_list_t * pdc_update_storage_meta_list_head_g = NULL;
 extern data_server_region_t *dataserver_region_g;
+
+static pbool_t
+PDC_is_perlmutter_system(void)
+{
+    const char *nersc_host = getenv("NERSC_HOST");
+
+    return (nersc_host != NULL && strcmp(nersc_host, "perlmutter") == 0);
+}
+
+static const char *
+PDC_get_default_mercury_transport(void)
+{
+    return (PDC_is_perlmutter_system() == TRUE) ? "ofi+cxi" : "ofi+tcp";
+}
 
 /*
  * Init the remote server info structure
@@ -711,6 +727,11 @@ PDC_Server_set_close(void)
         pdc_server_timings->PDCserver_checkpoint += MPI_Wtime() - start;
 #endif
 #endif
+        /* Collective (MPI_Gather inside) -- every rank must reach this,
+         * which they do, since every rank runs its own close_server RPC
+         * handler and lands in this same loop iteration together. */
+        PDC_stats_print_csv(pdc_server_rank_g, pdc_server_size_g);
+
         /* Barrier is needed here to make sure all servers have checkpointed data. */
         close_out.ret = 88;
         HG_Respond(close_all_server_handle_g, NULL, NULL, &close_out);
@@ -770,7 +791,7 @@ PDC_Server_init(int port, hg_class_t **hg_class, hg_context_t **hg_context)
     int                 i         = 0;
     char                self_addr_string[ADDR_MAX];
     char                na_info_string[NA_STRING_INFO_LEN];
-    char *              hostname;
+    char *              hostname      = NULL;
     pbool_t             free_hostname = false;
     struct hg_init_info init_info     = {0};
 
@@ -780,8 +801,8 @@ PDC_Server_init(int port, hg_class_t **hg_class, hg_context_t **hg_context)
      *   "ofi+tcp"
      *   "cci+tcp"
      */
-    char *default_hg_transport = "ofi+tcp";
-    char *hg_transport;
+    const char *default_hg_transport = PDC_get_default_mercury_transport();
+    char *      hg_transport;
 #ifdef PDC_HAS_CRAY_DRC
     uint32_t          credential = 0, cookie;
     drc_info_handle_t credential_info;
@@ -805,7 +826,7 @@ PDC_Server_init(int port, hg_class_t **hg_class, hg_context_t **hg_context)
     total_mem_usage_g += (sizeof(char) + sizeof(char *));
 
     if ((hg_transport = getenv("HG_TRANSPORT")) == NULL) {
-        hg_transport = default_hg_transport;
+        hg_transport = (char *)default_hg_transport;
         if (pdc_server_rank_g == 0)
             LOG_INFO("Environment variable HG_TRANSPORT was NOT set, default to %s\n", hg_transport);
     }
@@ -824,12 +845,11 @@ PDC_Server_init(int port, hg_class_t **hg_class, hg_context_t **hg_context)
     }
     else
         LOG_INFO("Environment variable HG_HOST was set\n");
+
     snprintf(na_info_string, NA_STRING_INFO_LEN, "%s://%s:%d", hg_transport, hostname, port);
 
     if (pdc_server_rank_g == 0)
         LOG_INFO("Connection string: %s\n", na_info_string);
-    if (free_hostname)
-        hostname = PDC_free(hostname);
 
     // Clean up all the tmp files etc
     HG_Cleanup();
@@ -868,7 +888,25 @@ drc_access_again:
 #ifdef PDC_HAS_SHARED_SERVER
     init_info.auto_sm = HG_TRUE;
 #endif
-    *hg_class = HG_Init_opt(na_info_string, HG_TRUE, &init_info);
+    {
+        pdc_scoped_env_entry_t scoped_envs[PDC_PERLMUTTER_CXI_ENV_COUNT];
+        int                    scoped_env_count = 0;
+        unsigned int           scoped_svc_id    = 0;
+        unsigned int           scoped_vni       = 0;
+        char                   scoped_device[32];
+        perr_t                 scoped_auth_ret;
+
+        scoped_auth_ret =
+            PDC_scope_perlmutter_cxi_auth_env(hg_transport, scoped_envs, &scoped_env_count, &scoped_svc_id,
+                                              &scoped_vni, scoped_device, sizeof(scoped_device));
+        if (scoped_auth_ret != SUCCEED && pdc_server_rank_g == 0)
+            LOG_WARNING("Unable to scope Slingshot CXI auth for Mercury, falling back to provider defaults");
+        else if (scoped_env_count > 0 && pdc_server_rank_g == 0)
+            LOG_INFO("Scoped Slingshot CXI auth for Mercury: svc=%u vni=%u device=%s\n", scoped_svc_id,
+                     scoped_vni, scoped_device);
+        *hg_class = HG_Init_opt(na_info_string, HG_TRUE, &init_info);
+        PDC_restore_scoped_env(scoped_envs, scoped_env_count);
+    }
     if (*hg_class == NULL) {
         LOG_ERROR("Error with HG_Init()\n");
         FUNC_LEAVE(FAIL);
@@ -924,7 +962,7 @@ drc_access_again:
     hg_thread_pool_init(n_thread, &hg_test_thread_pool_g);
     hg_thread_pool_init(1, &hg_test_thread_pool_fs_g);
     if (pdc_server_rank_g == 0)
-        LOG_INFO("\nStarting server with %d threads...\n", n_thread);
+        LOG_INFO("Starting server with %d threads...\n", n_thread);
     hg_thread_mutex_init(&hash_table_new_mutex_g);
     hg_thread_mutex_init(&pdc_client_info_mutex_g);
     hg_thread_mutex_init(&pdc_metadata_hash_table_mutex_g);
@@ -965,6 +1003,12 @@ drc_access_again:
         LOG_INFO("IDIOMS index enabled\n");
     PDC_Server_metadata_index_init(pdc_server_size_g, pdc_server_rank_g);
 #endif
+
+    // Must precede PDC_Server_restart: the graphs it reloads link to these functions by name
+    if (PDCtf_init_builtin_funcs() != SUCCEED)
+        PGOTO_ERROR(FAIL, "Error with PDCtf_init_builtin_funcs");
+    if (PDCan_init_builtin_funcs() != SUCCEED)
+        PGOTO_ERROR(FAIL, "Error with PDCan_init_builtin_funcs");
 
     // TODO: support restart with different number of servers than previous run
     char checkpoint_file[ADDR_MAX + sizeof(int) + 1];
@@ -1158,7 +1202,6 @@ PDC_Server_finalize()
     hg_thread_mutex_destroy(&update_remote_server_addr_mutex_g);
 #endif
     PDC_Server_clear_obj_region();
-
     PDC_server_transfer_request_finalize();
 
     if (pdc_server_rank_g == 0)
@@ -1217,6 +1260,9 @@ PDC_Server_checkpoint()
 {
     FUNC_ENTER(NULL);
 
+    if (pdc_server_rank_g == 0)
+        LOG_WARNING("Checkpoint start\n");
+
     perr_t                       ret_value = SUCCEED;
     pdc_metadata_t *             elt;
     region_list_t *              region_elt;
@@ -1236,14 +1282,12 @@ PDC_Server_checkpoint()
     // BULKI-specific variables
     BULKI *checkpoint_bulki = NULL;
 
-#ifdef PDC_TIMING
     // Timing
     struct timeval pdc_timer_start;
     struct timeval pdc_timer_end;
     struct timeval pdc_timer_end_rank;
     double         checkpoint_time, checkpoint_time_rank;
     gettimeofday(&pdc_timer_start, 0);
-#endif
 
     env_char = getenv("PDC_CHECKPOINT_TMPFS");
     if (env_char && atoi(env_char) != 0)
@@ -1273,6 +1317,19 @@ PDC_Server_checkpoint()
     // BULKI version number for validation
     BULKI_put_incremental(checkpoint_bulki, BULKI_singleton_ENTITY("version_number", PDC_STRING),
                           BULKI_ENTITY(PDC_CHECKPOINT_MAGIC_CURRENT, 1, PDC_STRING, PDC_CLS_ITEM));
+
+    // Checkpoint this rank's next-object-id counter. PDC_Server_gen_obj_id
+    // (pdc_server_metadata.c) is a bare in-memory pdc_id_seq_g++, with no
+    // checkpoint/restore of its own -- without this, PDC_Server_restart
+    // reinitializes it back to this rank's startup base (see "set server
+    // id start" in PDC_Server_init), and the very first object any client
+    // creates after the restart gets handed an ID already in use by an
+    // object this same checkpoint just reloaded (e.g. a posthoc analyze
+    // phase's freshly created magnitude_N colliding with the write
+    // phase's vx_0), silently aliasing two unrelated objects together.
+    uint64_t next_obj_id = pdc_id_seq_g;
+    BULKI_put_incremental(checkpoint_bulki, BULKI_singleton_ENTITY("next_obj_id", PDC_STRING),
+                          BULKI_ENTITY(&next_obj_id, 1, PDC_UINT64, PDC_CLS_ITEM));
 
     // checkpoint containers
     n_entry = hash_table_num_entries(container_hash_table_g);
@@ -1484,6 +1541,28 @@ PDC_Server_checkpoint()
     BULKI_put_incremental(checkpoint_bulki, BULKI_singleton_ENTITY("transfer_query", PDC_STRING),
                           BULKI_ENTITY(transfer_query_bulki, 1, PDC_BULKI, PDC_CLS_ITEM));
 
+    // in-flight transformations attached to regions stored on this data server
+    BULKI_Entity *transformations_array = PDCtf_checkpoint();
+    if (transformations_array == NULL)
+        PGOTO_ERROR(FAIL, "Transformation checkpoint failed");
+    BULKI_put_incremental(checkpoint_bulki, BULKI_singleton_ENTITY("transformations", PDC_STRING),
+                          transformations_array);
+
+    // region-analysis state: PDCan_checkpoint has its own stream format, stored here as one binary blob
+    char * analysis_buf  = NULL;
+    size_t analysis_size = 0;
+    FILE * analysis_fp   = open_memstream(&analysis_buf, &analysis_size);
+    if (analysis_fp == NULL)
+        PGOTO_ERROR(FAIL, "Failed to open region-analysis checkpoint buffer");
+    ret_value = PDCan_checkpoint(analysis_fp);
+    if (fclose(analysis_fp) != 0 || ret_value != SUCCEED) {
+        free(analysis_buf);
+        PGOTO_ERROR(FAIL, "Region-analysis checkpoint failed");
+    }
+    BULKI_put_incremental(checkpoint_bulki, BULKI_singleton_ENTITY("region_analysis", PDC_STRING),
+                          BULKI_ENTITY(analysis_buf, analysis_size, PDC_UINT8, PDC_CLS_ARRAY));
+    free(analysis_buf);
+
     // ========== Serialize and Write ==========
     if (use_tmpfs)
         fd = open(checkpoint_file_local, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -1516,10 +1595,8 @@ PDC_Server_checkpoint()
             PGOTO_ERROR(FAIL, "rename checkpoint failed\n");
     }
 
-#ifdef PDC_TIMING
     gettimeofday(&pdc_timer_end_rank, 0);
     checkpoint_time_rank = PDC_get_elapsed_time_double(&pdc_timer_start, &pdc_timer_end_rank);
-#endif
 
     int all_metadata_size, all_region_count;
 #ifdef ENABLE_MPI
@@ -1530,7 +1607,6 @@ PDC_Server_checkpoint()
     all_region_count  = region_count;
 #endif
 
-#ifdef PDC_TIMING
     LOG_INFO("Checkpointed %10d objects, with %10d regions, took %7.2fs\n", metadata_size, region_count,
              checkpoint_time_rank);
 
@@ -1538,8 +1614,7 @@ PDC_Server_checkpoint()
     checkpoint_time = PDC_get_elapsed_time_double(&pdc_timer_start, &pdc_timer_end);
 
     if (pdc_server_rank_g == 0)
-        LOG_INFO("Rank[ ALL]: Total checkpoint time = %.6f\n", checkpoint_time);
-#endif
+        LOG_WARNING("Rank[ALL]: Total checkpoint time = %.6f\n", checkpoint_time);
 
     if (pdc_server_rank_g == 0) {
         LOG_INFO("Checkpointed %10d objects, with %10d regions \n", all_metadata_size, all_region_count);
@@ -1550,6 +1625,8 @@ PDC_Server_checkpoint()
 #endif
 
 done:
+    if (pdc_server_rank_g == 0)
+        LOG_WARNING("Checkpointing done\n");
     FUNC_LEAVE(ret_value);
 } // End Checkpoint
 
@@ -1574,6 +1651,9 @@ perr_t
 PDC_Server_restart(char *filename)
 {
     FUNC_ENTER(NULL);
+
+    if (pdc_server_rank_g == 0)
+        LOG_WARNING("Restart from checkpoint start\n");
 
     perr_t                       ret_value = SUCCEED;
     int                          i, nobj = 0, all_nobj = 0, all_n_region, total_region = 0;
@@ -1629,6 +1709,20 @@ PDC_Server_restart(char *filename)
                   version_entity ? (char *)version_entity->data : "NULL");
         PGOTO_ERROR(FAIL, "Checkpoint version mismatch");
     }
+
+    // Restore this rank's next-object-id counter -- must happen before any
+    // new object gets created on this rank, or it silently reissues an ID
+    // already used by an object this same checkpoint reloaded (see the
+    // comment on the matching put in PDC_Server_checkpoint).
+    BULKI_Entity *next_obj_id_ent =
+        BULKI_get(checkpoint_bulki, BULKI_singleton_ENTITY("next_obj_id", PDC_STRING));
+    if (next_obj_id_ent != NULL && next_obj_id_ent->data != NULL) {
+        uint64_t next_obj_id;
+        memcpy(&next_obj_id, next_obj_id_ent->data, sizeof(uint64_t));
+        pdc_id_seq_g = next_obj_id;
+    }
+    else
+        LOG_WARNING("Checkpoint has no next_obj_id, new objects may reuse existing object IDs\n");
 
     // restore containers
     containers_array = BULKI_get(checkpoint_bulki, BULKI_singleton_ENTITY("containers", PDC_STRING));
@@ -2036,6 +2130,25 @@ PDC_Server_restart(char *filename)
         }
     }
 
+    // restore in-flight transformations (absent in checkpoints from servers without them)
+    BULKI_Entity *transformations_array =
+        BULKI_get(checkpoint_bulki, BULKI_singleton_ENTITY("transformations", PDC_STRING));
+    if (transformations_array != NULL && PDCtf_restart_init(transformations_array) != SUCCEED)
+        PGOTO_ERROR(FAIL, "Transformation restoration failed");
+
+    // restore region-analysis state
+    BULKI_Entity *analysis_ent =
+        BULKI_get(checkpoint_bulki, BULKI_singleton_ENTITY("region_analysis", PDC_STRING));
+    if (analysis_ent != NULL && analysis_ent->data != NULL && analysis_ent->count > 0) {
+        FILE *analysis_fp = fmemopen(analysis_ent->data, analysis_ent->count, "rb");
+        if (analysis_fp == NULL)
+            PGOTO_ERROR(FAIL, "Failed to open region-analysis checkpoint buffer");
+        ret_value = PDCan_restart_init(analysis_fp);
+        fclose(analysis_fp);
+        if (ret_value != SUCCEED)
+            PGOTO_ERROR(FAIL, "Region-analysis restoration failed");
+    }
+
     // clean up
     BULKI_free(checkpoint_bulki, 1);
 
@@ -2069,6 +2182,8 @@ done:
         fclose(file);
     }
 
+    if (pdc_server_rank_g == 0)
+        LOG_WARNING("Restart from checkpoint done\n");
     FUNC_LEAVE(ret_value);
 }
 
@@ -2175,11 +2290,9 @@ PDC_Server_loop(hg_context_t *hg_context)
             hg_ret = HG_Trigger(hg_context, 0 /* timeout */, 1 /* max count */, &actual_count);
         } while ((hg_ret == HG_SUCCESS) && actual_count);
 
-        /* Do not try to make progress anymore if we're done */
         if (hg_atomic_cas32(&close_server_g, 1, 1))
             break;
         hg_ret = HG_Progress(hg_context, 200);
-
     } while (hg_ret == HG_SUCCESS || hg_ret == HG_TIMEOUT);
 
     if (hg_ret == HG_SUCCESS)
@@ -2263,7 +2376,6 @@ PDC_print_IO_stats()
     update_time_avg = update_time_max = update_time_min = server_update_region_location_time_g;
     get_info_time_avg = get_info_time_max = get_info_time_min = server_get_storage_info_time_g;
     io_elapsed_time_avg = io_elapsed_time_max = io_elapsed_time_min = server_io_elapsed_time_g;
-
 #endif
 
     if (pdc_server_rank_g == 0) {
@@ -2325,6 +2437,9 @@ PDC_Server_mercury_register()
     PDC_query_read_obj_name_client_rpc_register(hg_class_g);
     PDC_send_shm_bulk_rpc_register(hg_class_g);
 
+    // Region analysis
+    PDC_an_attach_region_rpc_register(hg_class_g);
+
     // Mapping
     PDC_transfer_request_register(hg_class_g);
     PDC_transfer_request_all_register(hg_class_g);
@@ -2344,15 +2459,6 @@ PDC_Server_mercury_register()
 
     PDC_send_data_query_rpc_register(hg_class_g);
     PDC_get_sel_data_rpc_register(hg_class_g);
-
-    // Analysis and Transforms
-    PDC_set_execution_locus(SERVER_MEMORY);
-    PDC_obj_data_iterator_register(hg_class_g);
-    PDC_analysis_ftn_register(hg_class_g);
-    PDC_transform_ftn_register(hg_class_g);
-    PDC_transform_region_release_register(hg_class_g);
-    PDC_region_transform_release_register(hg_class_g);
-    PDC_region_analysis_release_register(hg_class_g);
 
     // DART Index
 #ifdef PDC_ENABLE_IDIOMS
@@ -2539,8 +2645,14 @@ server_run(int argc, char *argv[])
     PDC_server_timing_init();
 #endif
 #endif
-    if (argc > 1 && strcmp(argv[1], "restart") == 0)
+    if (argc > 1 && strcmp(argv[1], "restart") == 0) {
+        if (pdc_server_rank_g == 0)
+            LOG_INFO("Starting server with pre-existing data\n");
         is_restart_g = 1;
+    }
+    else if (pdc_server_rank_g == 0) {
+        LOG_INFO("Starting server with no previous data\n");
+    }
 
     // Init rand seed
     srand(time(NULL));
@@ -2572,6 +2684,8 @@ server_run(int argc, char *argv[])
         PDC_Server_write_addr_to_file(all_addr_strings_g, pdc_server_size_g) != SUCCEED) {
         LOG_ERROR("Error with write config file\n");
     }
+    else if (pdc_server_rank_g == 0)
+        LOG_INFO("Succesfully wrote address to config in dir %s\n", pdc_server_tmp_dir_g);
 
 #ifdef ENABLE_ROCKSDB
     if (use_rocksdb_g) {

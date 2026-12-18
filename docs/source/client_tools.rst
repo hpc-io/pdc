@@ -56,6 +56,13 @@ Arguments:
 - :code:`-li`: List all object IDs as an additional field in the output.
 - :code:`-s`: Display summary statistics (number of objects, containers, regions) as an additional field in the output.
 
+Objects with an in-flight transformation graph attached have an additional
+:code:`transformations` field, with one entry per data server holding transformed regions:
+
+- :code:`graph`: Path of the JSON graph definition. :code:`pdc_ls` does not open this file.
+- :code:`regions`: The transformed regions. :code:`offset`, :code:`size` and :code:`data_type` describe the region as the application sees it, :code:`stored_size` and :code:`stored_data_type` describe the transformed data in storage, and :code:`cur_state`, :code:`client_state` and :code:`store_state` are graph state names.
+- :code:`params`: Parameters the graph's functions and states saved for a region. Only their size is shown, since the contents are private to the transformation.
+
 Examples:
 
 .. code-block:: Bash

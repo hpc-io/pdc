@@ -1,6 +1,7 @@
 #include "pdc_offline_checkpoint.h"
 
 #include <dirent.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -196,6 +197,31 @@ free_obj_metadata_pkg(pdc_obj_metadata_pkg *pkg)
 }
 
 static void
+free_transforms(TransformNode *head)
+{
+    while (head != NULL) {
+        TransformNode *next = head->next;
+        while (head->regions != NULL) {
+            TransformRegionNode *next_region = head->regions->next;
+            free(head->regions->cur_state);
+            free(head->regions->client_state);
+            free(head->regions->store_state);
+            free(head->regions);
+            head->regions = next_region;
+        }
+        while (head->params != NULL) {
+            TransformParamNode *next_param = head->params->next;
+            free(head->params->owner_name);
+            free(head->params);
+            head->params = next_param;
+        }
+        free(head->json_filepath);
+        free(head);
+        head = next;
+    }
+}
+
+static void
 free_kvtag_list(pdc_kvtag_list_t *head)
 {
     pdc_kvtag_list_t *elt, *tmp;
@@ -250,6 +276,8 @@ PDC_offline_checkpoint_free_metadata(MetadataNode *head)
 
         if (head->obj_metadata_pkg)
             free_obj_metadata_pkg(head->obj_metadata_pkg);
+
+        free_transforms(head->transform_list_head);
 
         free(head);
         head = next;
@@ -369,8 +397,154 @@ load_transfer_query(BULKI *transfer_query_bulki, MetadataNode *metadata_head)
     return SUCCEED;
 }
 
+/* Value of key if it has the expected type and at least min_count elements, else NULL */
+static BULKI_Entity *
+get_typed(BULKI *bulki, char *key, pdc_c_var_type_t type, pdc_c_var_class_t class, uint64_t min_count)
+{
+    BULKI_Entity *key_ent = BULKI_singleton_ENTITY(key, PDC_STRING);
+    BULKI_Entity *value   = BULKI_get(bulki, key_ent);
+
+    BULKI_Entity_free(key_ent, 1);
+    if (value == NULL || value->pdc_type != type || value->pdc_class != class || value->count < min_count ||
+        (min_count > 0 && value->data == NULL)) {
+        LOG_ERROR("Missing or invalid \"%s\" in transformation checkpoint\n", key);
+        return NULL;
+    }
+    return value;
+}
+
+static int
+get_uint64(BULKI *bulki, char *key, pdc_c_var_class_t class, uint64_t *out, uint64_t count)
+{
+    BULKI_Entity *value = get_typed(bulki, key, PDC_UINT64, class, count);
+
+    if (value == NULL)
+        return 0;
+    memcpy(out, value->data, count * sizeof(uint64_t));
+    return 1;
+}
+
+static char *
+get_str(BULKI *bulki, char *key)
+{
+    BULKI_Entity *value = get_typed(bulki, key, PDC_STRING, PDC_CLS_ITEM, 1);
+
+    return value ? strdup((char *)value->data) : NULL;
+}
+
 static perr_t
-load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
+load_transform_regions(BULKI_Entity *mappings, TransformNode *transform)
+{
+    TransformRegionNode **tail = &transform->regions;
+    uint64_t              i;
+
+    for (i = 0; i < mappings->count; i++) {
+        BULKI *              item   = BULKI_ENTITY_get_BULKI(mappings, i);
+        TransformRegionNode *region = (TransformRegionNode *)calloc(1, sizeof(TransformRegionNode));
+
+        if (region == NULL)
+            return FAIL;
+        *tail = region;
+        tail  = &region->next;
+
+        region->cur_state    = get_str(item, "cur_state");
+        region->client_state = get_str(item, "client_state");
+        region->store_state  = get_str(item, "store_state");
+        if (region->cur_state == NULL || region->client_state == NULL || region->store_state == NULL ||
+            !get_uint64(item, "conceptual_ndim", PDC_CLS_ITEM, &region->conceptual_ndim, 1) ||
+            !get_uint64(item, "conceptual_type", PDC_CLS_ITEM, &region->conceptual_type, 1) ||
+            !get_uint64(item, "conceptual_offset", PDC_CLS_ARRAY, region->conceptual_offset,
+                        PDC_OFFLINE_CHECKPOINT_DIM_MAX) ||
+            !get_uint64(item, "conceptual_size", PDC_CLS_ARRAY, region->conceptual_size,
+                        PDC_OFFLINE_CHECKPOINT_DIM_MAX) ||
+            !get_uint64(item, "actual_ndim", PDC_CLS_ITEM, &region->actual_ndim, 1) ||
+            !get_uint64(item, "actual_type", PDC_CLS_ITEM, &region->actual_type, 1) ||
+            !get_uint64(item, "actual_size", PDC_CLS_ARRAY, region->actual_size,
+                        PDC_OFFLINE_CHECKPOINT_DIM_MAX) ||
+            region->conceptual_ndim > PDC_OFFLINE_CHECKPOINT_DIM_MAX ||
+            region->actual_ndim > PDC_OFFLINE_CHECKPOINT_DIM_MAX)
+            return FAIL;
+    }
+    return SUCCEED;
+}
+
+static perr_t
+load_transform_params(BULKI_Entity *owners, int is_state, TransformNode *transform)
+{
+    TransformParamNode **tail = &transform->params;
+    uint64_t             i, j;
+
+    while (*tail != NULL)
+        tail = &(*tail)->next;
+
+    for (i = 0; i < owners->count; i++) {
+        BULKI *       owner  = BULKI_ENTITY_get_BULKI(owners, i);
+        BULKI_Entity *params = get_typed(owner, "params", PDC_BULKI, PDC_CLS_ARRAY, 0);
+
+        if (params == NULL)
+            return FAIL;
+        for (j = 0; j < params->count; j++) {
+            BULKI *             item  = BULKI_ENTITY_get_BULKI(params, j);
+            TransformParamNode *param = (TransformParamNode *)calloc(1, sizeof(TransformParamNode));
+
+            if (param == NULL)
+                return FAIL;
+            *tail = param;
+            tail  = &param->next;
+
+            param->is_state   = is_state;
+            param->owner_name = get_str(owner, "name");
+            if (param->owner_name == NULL ||
+                !get_uint64(item, "flat_conceptual_offset", PDC_CLS_ITEM, &param->flat_conceptual_offset,
+                            1) ||
+                !get_uint64(item, "size", PDC_CLS_ITEM, &param->size, 1))
+                return FAIL;
+        }
+    }
+    return SUCCEED;
+}
+
+/**
+ * Appends the "transformations" entry (layout: PDCtf_checkpoint in pdc_tf_server.h) to *list.
+ * The graph JSON files are not opened, so this works on checkpoints copied from another machine.
+ */
+static perr_t
+load_transformations(BULKI_Entity *transformations, TransformNode **list)
+{
+    TransformNode **tail = list;
+    uint64_t        i;
+
+    while (*tail != NULL)
+        tail = &(*tail)->next;
+
+    for (i = 0; i < transformations->count; i++) {
+        BULKI *        item      = BULKI_ENTITY_get_BULKI(transformations, i);
+        TransformNode *transform = (TransformNode *)calloc(1, sizeof(TransformNode));
+        BULKI_Entity * mappings;
+        BULKI_Entity * functions;
+        BULKI_Entity * states;
+
+        if (transform == NULL)
+            return FAIL;
+        *tail = transform;
+        tail  = &transform->next;
+
+        transform->json_filepath = get_str(item, "json_filepath");
+        mappings                 = get_typed(item, "region_mappings", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        functions                = get_typed(item, "functions", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        states                   = get_typed(item, "states", PDC_BULKI, PDC_CLS_ARRAY, 0);
+        if (transform->json_filepath == NULL || mappings == NULL || functions == NULL || states == NULL ||
+            !get_uint64(item, "obj_id", PDC_CLS_ITEM, &transform->obj_id, 1) ||
+            load_transform_regions(mappings, transform) != SUCCEED ||
+            load_transform_params(functions, 0, transform) != SUCCEED ||
+            load_transform_params(states, 1, transform) != SUCCEED)
+            return FAIL;
+    }
+    return SUCCEED;
+}
+
+static perr_t
+load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head, TransformNode **transforms,
                          pdc_offline_checkpoint_stats_t *stats)
 {
     FILE *        file = NULL;
@@ -381,6 +555,7 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
     BULKI_Entity *metadata_entries_array;
     BULKI_Entity *dataserver_regions_array;
     BULKI_Entity *transfer_query_ent;
+    BULKI_Entity *transformations_array;
     int           equal;
 
     file = fopen(filename, "rb");
@@ -771,6 +946,17 @@ load_one_checkpoint_file(const char *filename, MetadataNode **metadata_head,
         }
     }
 
+    /* Absent in checkpoints written by servers without in-flight transformations */
+    transformations_array =
+        BULKI_get(checkpoint_bulki, BULKI_singleton_ENTITY("transformations", PDC_STRING));
+    if (transformations_array != NULL && transformations_array->pdc_type == PDC_BULKI) {
+        if (load_transformations(transformations_array, transforms) != SUCCEED) {
+            LOG_ERROR("Invalid transformation data in checkpoint [%s]\n", filename);
+            BULKI_free(checkpoint_bulki, 1);
+            return FAIL;
+        }
+    }
+
     BULKI_free(checkpoint_bulki, 1);
     return SUCCEED;
 }
@@ -780,6 +966,7 @@ PDC_offline_checkpoint_load(FileNameNode *files, MetadataNode **metadata_head_ou
                             pdc_offline_checkpoint_stats_t *stats_out)
 {
     MetadataNode *                 metadata_head = NULL;
+    TransformNode *                transforms    = NULL;
     pdc_offline_checkpoint_stats_t stats;
     FileNameNode *                 cur;
 
@@ -788,10 +975,30 @@ PDC_offline_checkpoint_load(FileNameNode *files, MetadataNode **metadata_head_ou
 
     memset(&stats, 0, sizeof(stats));
     for (cur = files; cur != NULL; cur = cur->next) {
-        if (load_one_checkpoint_file(cur->file_name, &metadata_head, &stats) != SUCCEED) {
+        if (load_one_checkpoint_file(cur->file_name, &metadata_head, &transforms, &stats) != SUCCEED) {
+            free_transforms(transforms);
             PDC_offline_checkpoint_free_metadata(metadata_head);
             return FAIL;
         }
+    }
+
+    /* Only now are all objects known: the data server that transformed a region can be a different
+     * rank, hence a different file, than the metadata server that owns the object. */
+    while (transforms != NULL) {
+        TransformNode * transform = transforms;
+        MetadataNode *  wanted    = find_metadata_node(metadata_head, transform->obj_id);
+        TransformNode **tail;
+
+        transforms      = transform->next;
+        transform->next = NULL;
+        if (wanted == NULL) {
+            LOG_WARNING("Transformation graph attached to unknown object %" PRIu64 "\n", transform->obj_id);
+            free_transforms(transform);
+            continue;
+        }
+        for (tail = &wanted->transform_list_head; *tail != NULL; tail = &(*tail)->next)
+            ;
+        *tail = transform;
     }
 
     *metadata_head_out = metadata_head;
